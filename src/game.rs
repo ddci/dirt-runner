@@ -894,7 +894,7 @@ impl Game {
             // some burn the orange of sodium, some an older, greener white
             let colour = |p: Vec3| -> [f32; 3] {
                 let warm = ((p.x * 0.37 + p.z * 0.91).sin() * 43758.5).fract().abs() > 0.35;
-                if warm { [1.0, 0.62, 0.3] } else { [0.72, 0.9, 0.78] }
+                if warm { [1.0, 0.6, 0.27] } else { [1.0, 0.7, 0.42] }
             };
             let mut near: Vec<(f32, Vec3)> = Vec::new();
             for l in w.lamps.iter().filter(|l| w.cyls[l.1 as usize].r > 0.0) {
@@ -910,8 +910,8 @@ impl Game {
             near.sort_by(|a, b| a.0.total_cmp(&b.0));
             for (i, (_, p)) in near.iter().take(8).enumerate() {
                 let c = colour(*p);
-                pl_pos[i] = [p.x, p.y, p.z, 20.0];
-                pl_col[i] = [c[0], c[1], c[2], 15.0 * dusk];
+                pl_pos[i] = [p.x, p.y, p.z, 32.0];
+                pl_col[i] = [c[0], c[1], c[2], 10.0 * dusk];
             }
             for (i, l) in self.far_lights.iter().enumerate() {
                 // the top lamp of the mast winks

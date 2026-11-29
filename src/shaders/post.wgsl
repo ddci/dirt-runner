@@ -153,7 +153,8 @@ fn fs_fog(in: VOut) -> @location(0) vec4f {
             let rr = G.pl_pos[k].w * G.pl_pos[k].w;
             if (d2 < rr) {
                 let fall = 1.0 - d2 / rr;
-                L += T * (1.0 - tr) * c.rgb * (c.w * fall * fall / (1.0 + d2 * 0.25)) * 0.05;
+                // (a wide dim halo and a bright heart: the glow hangs in the haze well beyond the pool on the ground)
+                L += T * (1.0 - tr) * c.rgb * (c.w * fall * fall * (1.0 / (1.0 + d2 * 0.3) + 0.22 / (1.0 + d2 * 0.02))) * 0.085;
             }
         }
         // (the beams are cut by whatever stands in them: trunks throw dark bars through the lit mist)
@@ -181,6 +182,14 @@ fn fs_fog(in: VOut) -> @location(0) vec4f {
         let t2 = pow(T, 0.3);
         L *= (1.0 - t2) / max(1.0 - T, 1e-4);
         T = t2;
+    } else {
+        // aerial perspective: the air itself, whatever the mist is doing. Each hundred metres of it takes
+        // a share of the contrast and gives the colour of the sky low down in return: the far wall of the
+        // forest is paler and bluer than the near one, and the hills behind it paler again
+        let ta = exp(-max(tmax - 30.0, 0.0) * 0.0027 * (1.0 - 0.6 * G.weather.x));
+        let air = mix(G.amb_horizon.rgb, G.amb_sky.rgb, 0.42) * 0.72 + sun_l * 0.16;
+        L += T * (1.0 - ta) * air;
+        T *= ta;
     }
     return vec4f(L, T);
 }
@@ -202,6 +211,9 @@ fn fs_fog_apply(in: VOut) -> @location(0) vec4f {
     let base = vec2i(floor(fp));
     var acc = vec4f(0.0);
     var wsum = 0.0;
+    var best = vec4f(0.0, 0.0, 0.0, 1.0);
+    var best_dz = 1e9;
+    var best_z = 1.0;
     for (var y = -1; y <= 2; y++) {
         for (var x = -1; x <= 2; x++) {
             let c = clamp(base + vec2i(x, y), vec2i(0), dh - 1);
@@ -212,9 +224,21 @@ fn fs_fog_apply(in: VOut) -> @location(0) vec4f {
             let wz = 1.0 / (1.0 + abs(min(zc, 3000.0) - min(z, 3000.0)) / (0.04 * min(z, 3000.0) + 0.15));
             acc += f * ws * wz;
             wsum += ws * wz;
+            let dz = abs(min(zc, 6000.0) - z);
+            if (dz < best_dz) { best_dz = dz; best = f; best_z = min(zc, 6000.0); }
         }
     }
     var fog = acc / max(wsum, 1e-5);
+    if (wsum < 0.4) {
+        // A leaf, a wire or a grass tip one pixel wide has no sample of its own depth in the half-size
+        // buffer: every neighbour there belongs to what lies behind it. Taking their haze as it is put
+        // the glow of the far sky on a near, dark leaf: a white speck. The nearest sample in depth is
+        // cut down to the share of its haze that lies in front of this pixel instead.
+        let r = clamp(z / max(best_z, 1e-3), 0.0, 1.0);
+        let t1 = pow(clamp(best.a, 1e-4, 1.0), r);
+        let own = vec4f(best.rgb * (1.0 - t1) / max(1.0 - best.a, 1e-3), t1);
+        fog = mix(own, fog, smoothstep(0.1, 0.4, wsum));
+    }
     if (!(fog.x >= 0.0 && fog.y >= 0.0 && fog.z >= 0.0 && fog.a >= 0.0)) { fog = vec4f(0.0, 0.0, 0.0, 1.0); }
     return vec4f(scene * fog.a + min(fog.rgb, vec3f(60.0)), 1.0);
 }

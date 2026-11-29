@@ -425,7 +425,8 @@ fn shade(s_in: Surf, wp: vec3f, frag_xy: vec2f) -> vec3f {
         if (d2 > rr) { continue; }
         let fall = 1.0 - d2 / rr;
         let ss = Surf(s.albedo, s.n, s.rough, s.metal, 1.0, 1.0, s.translucency * 0.5, 0.0);
-        col += direct_brdf(ss, v, d * inverseSqrt(max(d2, 1e-4)), c.rgb * (c.w * fall * fall / (1.0 + d2 * 0.1)));
+        // (a wide pool: the light of a lamp on a mast reaches the far kerb and the foot of the next lamp)
+        col += direct_brdf(ss, v, d * inverseSqrt(max(d2, 1e-4)), c.rgb * (c.w * fall * fall / (1.0 + d2 * 0.045)));
     }
     // nothing that is not a number may reach the picture: one such pixel is a white flash, and the
     // bloom spreads it into a halo

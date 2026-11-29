@@ -94,7 +94,7 @@ impl Particles {
                 let s = &w.surface;
                 let wetmud = s.mud * (0.5 + 0.5 * s.wet) + s.dirt * s.wet * 0.5 + (s.grass + s.forest) * s.wet * 0.25 * saturate(s.sunk * 30.0);
                 // ---- mud chunks flung off the tread
-                let rate = wetmud * (slip.min(10.0) * 42.0 + speed * 5.0) * saturate(w.load / 6000.0) * saturate(surf_speed.abs() / 1.0);
+                let rate = wetmud * (slip.min(10.0) * 64.0 + speed * 8.0) * saturate(w.load / 6000.0) * saturate(surf_speed.abs() / 1.0);
                 self.acc[i] += rate * dt;
                 while self.acc[i] >= 1.0 {
                     self.acc[i] -= 1.0;
@@ -107,11 +107,11 @@ impl Particles {
                     let vel = hub_vel * 0.6 + tangent * fling + out_side * self.rng.sf() * 0.9 * (1.0 + fling * 0.15) + self.rng.unit_vec() * 0.4;
                     let g = self.rng.range(0.7, 1.2);
                     let wet = s.wet;
-                    let np = Particle { pos, vel, age: 0.0, life: self.rng.range(0.9, 2.2), size: self.rng.range(0.01, 0.034) * (1.0 + slip * 0.05).min(1.4), kind: Kind::Mud, color: [0.21 * g * (1.0 - wet * 0.25), 0.14 * g * (1.0 - wet * 0.25), 0.08 * g], seed: self.rng.f(), wet, bounced: false };
+                    let np = Particle { pos, vel, age: 0.0, life: self.rng.range(0.9, 2.2), size: (0.0035 + 0.02 * self.rng.f().powi(3)) * (1.0 + slip * 0.05).min(1.4), kind: Kind::Mud, color: [0.21 * g * (1.0 - wet * 0.25), 0.14 * g * (1.0 - wet * 0.25), 0.08 * g], seed: self.rng.f(), wet, bounced: false };
                     self.spawn(np);
                 }
                 // ---- sheets of mud peeled off the tread: the roost behind a driven wheel
-                let rate = wetmud * (slip.min(8.0) * 6.0 + speed * 0.9) * saturate(w.load / 6000.0) * saturate((surf_speed.abs() - 1.0) / 2.5);
+                let rate = wetmud * (slip.min(8.0) * 2.2 + speed * 0.35) * saturate(w.load / 6000.0) * saturate((surf_speed.abs() - 1.0) / 2.5);
                 self.sheet_acc[i] += rate * dt;
                 while self.sheet_acc[i] >= 1.0 {
                     self.sheet_acc[i] -= 1.0;
@@ -123,7 +123,7 @@ impl Particles {
                     let vel = hub_vel * 0.55 + tangent * fling + out_side * self.rng.sf() * 0.5 + self.rng.unit_vec() * 0.25;
                     let g = self.rng.range(0.75, 1.1);
                     let wet = s.wet.max(0.35);
-                    let np = Particle { pos, vel, age: 0.0, life: self.rng.range(0.4, 0.8), size: self.rng.range(0.045, 0.1), kind: Kind::Sheet, color: [0.17 * g * (1.0 - wet * 0.25), 0.115 * g * (1.0 - wet * 0.25), 0.066 * g], seed: self.rng.f(), wet, bounced: false };
+                    let np = Particle { pos, vel, age: 0.0, life: self.rng.range(0.4, 0.8), size: self.rng.range(0.03, 0.065), kind: Kind::Sheet, color: [0.17 * g * (1.0 - wet * 0.25), 0.115 * g * (1.0 - wet * 0.25), 0.066 * g], seed: self.rng.f(), wet, bounced: false };
                     self.spawn(np);
                 }
                 // ---- mud squeezed out sideways from under the tyre as it sinks in: a slow bow wave of slop
@@ -138,8 +138,8 @@ impl Particles {
                     let vel = hub_vel * 0.35 + lat * self.rng.range(0.9, 2.6) * (0.6 + speed * 0.12) + Vec3::Y * self.rng.range(0.7, 2.3) + self.rng.unit_vec() * 0.3;
                     let g = self.rng.range(0.75, 1.1);
                     let wet = s.wet.max(0.5);
-                    let sheet = self.rng.chance(0.45);
-                    let np = Particle { pos, vel, age: 0.0, life: self.rng.range(0.4, 0.8), size: if sheet { self.rng.range(0.06, 0.13) } else { self.rng.range(0.012, 0.03) }, kind: if sheet { Kind::Sheet } else { Kind::Mud }, color: [0.17 * g * (1.0 - wet * 0.25), 0.115 * g * (1.0 - wet * 0.25), 0.066 * g], seed: self.rng.f(), wet, bounced: false };
+                    let sheet = self.rng.chance(0.14);
+                    let np = Particle { pos, vel, age: 0.0, life: self.rng.range(0.4, 0.8), size: if sheet { self.rng.range(0.04, 0.08) } else { 0.004 + 0.018 * self.rng.f().powi(2) }, kind: if sheet { Kind::Sheet } else { Kind::Mud }, color: [0.17 * g * (1.0 - wet * 0.25), 0.115 * g * (1.0 - wet * 0.25), 0.066 * g], seed: self.rng.f(), wet, bounced: false };
                     self.spawn(np);
                 }
                 // ---- dropping a wheel into soft mud throws it out to both sides at once
@@ -151,17 +151,17 @@ impl Particles {
                         let pos = w.contact + lat * (crate::vehicle::sp().wheel_w * 0.5) + w.fwd * self.rng.sf() * 0.3 + Vec3::Y * 0.06;
                         let vel = hub_vel * 0.4 + lat * self.rng.range(1.5, 4.0) + Vec3::Y * self.rng.range(1.5, 3.8) + self.rng.unit_vec() * 0.5;
                         let g = self.rng.range(0.75, 1.1);
-                        let (kind, size, life) = match k % 3 {
-                            0 => (Kind::Sheet, self.rng.range(0.09, 0.2), self.rng.range(0.5, 0.9)),
-                            1 => (Kind::Clod, self.rng.range(0.025, 0.06), 3.0),
-                            _ => (Kind::Mud, self.rng.range(0.012, 0.03), self.rng.range(0.8, 1.6)),
+                        let (kind, size, life) = match k % 8 {
+                            0 => (Kind::Sheet, self.rng.range(0.05, 0.11), self.rng.range(0.5, 0.9)),
+                            1 => (Kind::Clod, self.rng.range(0.025, 0.05), 3.0),
+                            _ => (Kind::Mud, 0.004 + 0.02 * self.rng.f().powi(2), self.rng.range(0.8, 1.6)),
                         };
                         let np = Particle { pos, vel, age: 0.0, life, size, kind, color: [0.17 * g, 0.115 * g, 0.066 * g], seed: self.rng.f(), wet: s.wet.max(0.5), bounced: false };
                         self.spawn(np);
                     }
                 }
                 // ---- clods: torn out of the rut by a slipping tyre
-                let rate = wetmud * (slip.min(9.0) * 22.0 + speed * 2.4) * saturate(w.load / 6000.0) * saturate(surf_speed.abs() / 1.2);
+                let rate = wetmud * (slip.min(9.0) * 7.0 + speed * 0.8) * saturate(w.load / 6000.0) * saturate(surf_speed.abs() / 1.2);
                 self.clod_acc[i] += rate * dt;
                 while self.clod_acc[i] >= 1.0 {
                     self.clod_acc[i] -= 1.0;
@@ -212,13 +212,13 @@ impl Particles {
                     let fling = surf_speed.abs() * self.rng.range(0.5, 0.95);
                     let vel = hub_vel + tangent * fling + out_side * self.rng.sf() * 1.2 + self.rng.unit_vec() * 0.4;
                     let g = self.rng.range(0.75, 1.15);
-                    let big = self.rng.chance(0.45);
+                    let big = self.rng.chance(0.14);
                     let np = Particle {
                         pos,
                         vel,
                         age: 0.0,
                         life: self.rng.range(2.0, 3.5),
-                        size: if big { self.rng.range(0.02, 0.055) } else { self.rng.range(0.008, 0.02) },
+                        size: if big { self.rng.range(0.02, 0.05) } else { 0.004 + 0.014 * self.rng.f().powi(2) },
                         kind: if big { Kind::Clod } else { Kind::Mud },
                         color: [0.18 * g, 0.12 * g, 0.07 * g],
                         seed: self.rng.f(),
@@ -520,10 +520,10 @@ impl Particles {
         for p in &self.list {
             let t = p.age / p.life;
             let (alpha, soft, stretch, lit) = match p.kind {
-                Kind::Mud => (1.0 - smoothstep(0.85, 1.0, t), 0.0, 0.018, 1.0),
+                Kind::Mud => (1.0 - smoothstep(0.85, 1.0, t), 0.0, 0.0085, 1.0),
                 // lumps are drawn as solid meshes (see `clods`)
                 Kind::Clod => continue,
-                Kind::Sheet => (1.0, t, 0.03, 1.0),
+                Kind::Sheet => (1.0, t, 0.022, 1.0),
                 Kind::Drop => ((1.0 - smoothstep(0.6, 1.0, t)) * 0.2, 0.3, 0.016, 1.1),
                 Kind::Rain => (0.13, 0.3, 0.022, 1.4),
                 Kind::Leaf => (smoothstep(0.0, 0.05, t) * (1.0 - smoothstep(0.9, 1.0, t)), 0.0, 0.0, 1.0),
@@ -533,7 +533,7 @@ impl Particles {
             };
             // the ragged outline of a lump only fills part of its quad
             let size = if matches!(p.kind, Kind::Mud | Kind::Clod) { p.size * 1.5 } else { p.size };
-            out.push(ParticleInst { pos_size: [p.pos.x, p.pos.y, p.pos.z, size], vel_stretch: [p.vel.x, p.vel.y, p.vel.z, stretch], color: [p.color[0], p.color[1], p.color[2], alpha], params: [soft, lit, p.seed, match p.kind { Kind::Mud | Kind::Leaf => 1.0 + p.wet, Kind::Sheet => 3.0 + p.wet * 0.9, _ => 0.0 }] });
+            out.push(ParticleInst { pos_size: [p.pos.x, p.pos.y, p.pos.z, size], vel_stretch: [p.vel.x, p.vel.y, p.vel.z, stretch], color: [p.color[0], p.color[1], p.color[2], alpha], params: [soft, lit, p.seed, match p.kind { Kind::Mud => 1.1 + p.wet * 0.9, Kind::Leaf => 1.0 + p.wet * 0.04, Kind::Sheet => 3.0 + p.wet * 0.9, _ => 0.0 }] });
         }
     }
 

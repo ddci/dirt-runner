@@ -39,6 +39,30 @@ fn fs(in: VOut) -> @location(0) vec4f {
     var col = sky_color(dir);
     let sun = G.sun_dir.xyz;
     let cs = dot(dir, sun);
+    let night = 1.0 - G.sun_dir.w;
+    if (night > 0.02 && dir.y > -0.02) {
+        // a northern summer night is never black: the afterglow lies along the north horizon all night
+        let low = exp(-max(dir.y, 0.0) * 5.5);
+        col += vec3f(0.030, 0.040, 0.050) * night * low * (0.25 + 0.75 * pow(max(-dir.z, 0.0), 2.0));
+        // the town's lamps light the haze above it: a dull orange dome on that side of the sky
+        let to_town = vec2f(43.0, 158.0) - G.cam_pos.xz;
+        let td = length(to_town);
+        let facing = pow(max(dot(normalize(dir.xz + vec2f(1e-5)), to_town / max(td, 1.0)), 0.0), 3.0);
+        let dome = mix(facing * 220.0 / (td + 120.0), 0.75, 1.0 - smoothstep(30.0, 150.0, td));
+        col += vec3f(1.0, 0.56, 0.24) * 0.034 * night * dome * exp(-max(dir.y, 0.0) * 4.0);
+        // stars: soft dim points, a few of them bright, fewer towards the horizon haze
+        let p = dir * 150.0;
+        let ip = floor(p);
+        let hs = hash13(ip);
+        if (hs > 0.972) {
+            let jit = vec3f(hash13(ip + 7.1), hash13(ip + 13.3), hash13(ip + 29.7)) - 0.5;
+            let d = length(fract(p) - 0.5 - jit * 0.5);
+            let mag = pow((hs - 0.972) / 0.028, 3.0);
+            let twinkle = 0.8 + 0.2 * sin(G.cam_pos.w * (2.0 + hs * 40.0) + hs * 300.0);
+            let tint = mix(vec3f(1.0, 0.86, 0.7), vec3f(0.75, 0.86, 1.0), hash13(ip + 3.3));
+            col += tint * (0.035 + 0.3 * mag) * twinkle * smoothstep(0.2, 0.03, d) * night * smoothstep(0.02, 0.3, dir.y);
+        }
+    }
     // sun disc + tight corona
     let disc = smoothstep(0.99975, 0.99992, cs);
     col += G.sun_color.rgb * (disc * 9.0 + pow(max(cs, 0.0), 900.0) * 1.2) * G.sun_dir.w;

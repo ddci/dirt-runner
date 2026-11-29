@@ -212,6 +212,70 @@ pub(crate) fn window(b: &mut MeshBuilder, wn: &Win, lod: usize, room: u8, seed: 
     // the lamp under the ceiling
     b.mat(L_WHITE, M_ROOM, room_col([1.0, 0.82, 0.5], room), 0.6);
     b.blob(Vec3::new(hw * (hf(seed, 8) - 0.5), hh + 0.05, z0 - 0.6), Vec3::new(0.11, 0.08, 0.11), 2, |_| 0.0);
+    if !wn.sill || wn.kind == 3 || wn.h < 1.2 {
+        return;
+    }
+    // the sill indoors: a painted board, standing out into the room
+    b.mat(L_WHITE, M_ROOM, room_col([0.8, 0.79, 0.74], room), 0.5);
+    b.boxx(Vec3::new(0.0, -hh - 0.02, z0 - 0.08), Vec3::new(hw + 0.06, 0.02, 0.1));
+    // who and what is at home
+    let home = hash2i(seed as i32, 77, 5123) % 16;
+    if home < 3 && style != 3 {
+        // somebody standing at the window, looking out or half turned away
+        let px = hw * (hf(seed, 31) - 0.5) * if style == 0 || style == 4 { 1.1 } else { 0.45 };
+        let tall = 1.52 + 0.22 * hf(seed, 33);
+        let wear = [[0.12, 0.12, 0.15], [0.3, 0.12, 0.1], [0.14, 0.2, 0.28], [0.42, 0.4, 0.36], [0.2, 0.26, 0.16]][(seed as usize / 5) % 5];
+        let hair = [[0.05, 0.04, 0.03], [0.3, 0.3, 0.3], [0.2, 0.12, 0.06]][(seed as usize / 11) % 3];
+        b.with(translate(px, -hh - 0.85, z0 - 0.42 - 0.3 * hf(seed, 32)) * rot_y((hf(seed, 34) - 0.5) * 1.6), |b| {
+            b.mat(L_CANVAS, M_ROOM, room_col(wear, room), 0.9);
+            b.uv_scale = 2.0;
+            b.blob(Vec3::new(0.0, tall * 0.3, 0.0), Vec3::new(0.17, tall * 0.31, 0.12), 2, |_| 0.0);
+            b.blob(Vec3::new(0.0, tall * 0.68, 0.0), Vec3::new(0.2, tall * 0.16, 0.12), 3, |_| 0.0);
+            b.blob(Vec3::new(0.0, tall * 0.795, 0.0), Vec3::new(0.235, 0.065, 0.1), 2, |_| 0.0);
+            for s in [-1.0f32, 1.0] {
+                b.blob(Vec3::new(s * 0.245, tall * 0.63, 0.03), Vec3::new(0.055, tall * 0.19, 0.065), 2, |_| 0.0);
+            }
+            b.mat(L_WHITE, M_ROOM, room_col([0.56, 0.42, 0.34], room), 0.8);
+            b.blob(Vec3::new(0.0, tall * 0.855, 0.0), Vec3::new(0.05, 0.06, 0.05), 2, |_| 0.0);
+            b.blob(Vec3::new(0.0, tall * 0.935, 0.012), Vec3::new(0.082, 0.105, 0.092), 3, |_| 0.0);
+            b.mat(L_WHITE, M_ROOM, room_col(hair, room), 0.9);
+            b.blob(Vec3::new(0.0, tall * 0.957, -0.018), Vec3::new(0.09, 0.092, 0.09), 3, |_| 0.0);
+        });
+    } else if home == 3 && style != 4 {
+        // a cat on the sill, watching the street
+        let fur = [[0.5, 0.3, 0.12], [0.24, 0.24, 0.26], [0.05, 0.05, 0.05], [0.75, 0.72, 0.66]][(seed as usize / 5) % 4];
+        b.mat(L_CANVAS, M_ROOM, room_col(fur, room), 0.9);
+        b.uv_scale = 3.0;
+        let cx = hw * (hf(seed, 35) - 0.5) * 1.3;
+        b.with(translate(cx, -hh, z0 - 0.09) * rot_y((hf(seed, 36) - 0.5) * 1.2), |b| {
+            b.blob(Vec3::new(0.0, 0.1, -0.02), Vec3::new(0.075, 0.105, 0.095), 3, |_| 0.0);
+            b.blob(Vec3::new(0.0, 0.075, 0.035), Vec3::new(0.06, 0.08, 0.05), 2, |_| 0.0);
+            b.blob(Vec3::new(0.0, 0.235, 0.04), Vec3::new(0.052, 0.046, 0.05), 3, |_| 0.0);
+            for s in [-1.0f32, 1.0] {
+                let ids = [Vec3::new(s * 0.045, 0.262, 0.04), Vec3::new(s * 0.012, 0.272, 0.04), Vec3::new(s * 0.036, 0.315, 0.035)].map(|q| b.v(q, Vec3::Z, Vec2::new(q.x, q.y)));
+                b.tri(ids[0], ids[1], ids[2]);
+                let ids = [Vec3::new(s * 0.045, 0.262, 0.02), Vec3::new(s * 0.012, 0.272, 0.02), Vec3::new(s * 0.036, 0.315, 0.035)].map(|q| b.v(q, -Vec3::Z, Vec2::new(q.x, q.y)));
+                b.tri(ids[0], ids[1], ids[2]);
+            }
+            b.tube(&[Vec3::new(0.05, 0.03, -0.08), Vec3::new(0.12, 0.025, -0.05), Vec3::new(0.15, 0.025, 0.03), Vec3::new(0.11, 0.03, 0.07)], &|k| 0.016 - 0.002 * k as f32, 3, true);
+        });
+    } else if home <= 5 {
+        // a table at the window and a lamp on it, under a cloth shade
+        let tx = hw * (hf(seed, 37) - 0.5);
+        b.mat(L_PLANKS, M_ROOM, room_col([0.36, 0.25, 0.16], room), 0.0);
+        b.boxx(Vec3::new(tx, -hh - 0.1, z0 - 0.5), Vec3::new(0.45, 0.018, 0.3));
+        b.mat(L_WHITE, M_ROOM, room_col([0.2, 0.18, 0.15], room), 0.5);
+        b.cyl(Vec3::new(tx + 0.2, -hh - 0.08, z0 - 0.45), Vec3::new(tx + 0.2, -hh + 0.2, z0 - 0.45), 0.014, 0.012, 3, false, false);
+        b.with(translate(tx + 0.2, -hh - 0.082, z0 - 0.45), |b| b.lathe(&[(0.0, 0.03), (0.07, 0.0), (0.075, 0.0)], 5, false));
+        let shade = [[1.0, 0.62, 0.3], [0.95, 0.85, 0.55], [0.5, 0.75, 0.45], [0.9, 0.4, 0.3]][(seed as usize / 5) % 4];
+        b.mat(L_WHITE, M_ROOM, room_col(shade, room), 0.6);
+        b.with(translate(tx + 0.2, -hh + 0.18, z0 - 0.45), |b| b.lathe(&[(0.13, 0.0), (0.075, 0.17), (0.0, 0.17)], 6, false));
+        // and what was left on the table: a jar, a pile of books
+        b.mat(L_WHITE, M_ROOM, room_col([0.5, 0.56, 0.5], room), 0.3);
+        b.cyl(Vec3::new(tx - 0.2, -hh - 0.08, z0 - 0.4), Vec3::new(tx - 0.2, -hh + 0.08, z0 - 0.4), 0.045, 0.04, 4, false, true);
+        b.mat(L_CANVAS, M_ROOM, room_col([0.3, 0.14, 0.12], room), 0.8);
+        b.boxx(Vec3::new(tx - 0.02, -hh - 0.05, z0 - 0.52), Vec3::new(0.09, 0.03, 0.065));
+    }
 }
 
 /// A door in its opening: the origin is the middle of the threshold, on the surface of the wall.
@@ -323,6 +387,27 @@ pub(crate) fn porch(b: &mut MeshBuilder, w: f32, d: f32, h: f32, steps: usize, c
             }
         }
         if lod == 0 {
+            // a ribbed rubber mat before the door, never quite square to it
+            b.mat(L_RUBBER, M_DEFAULT, rgb(0.17, 0.16, 0.15), 0.9);
+            b.uv_scale = 1.0;
+            b.with(translate(0.06, h, 0.46) * rot_y(0.07), |b| {
+                b.boxx(Vec3::new(0.0, 0.006, 0.0), Vec3::new(0.42, 0.006, 0.26));
+                for k in 0..9 {
+                    b.boxx(Vec3::new(0.0, 0.016, -0.22 + k as f32 * 0.055), Vec3::new(0.4, 0.005, 0.012));
+                }
+            });
+            // the bell panel: a steel box of buttons, its conduit going up under the canopy
+            b.mat(L_PAINT, M_METAL, rgb(0.36, 0.38, 0.4), 0.5);
+            b.boxx(Vec3::new(-0.98, h + 1.38, 0.014), Vec3::new(0.075, 0.12, 0.014));
+            b.mat(L_WHITE, M_DEFAULT, rgb(0.05, 0.05, 0.05), 0.5);
+            for k in 0..8 {
+                b.boxx(Vec3::new(-0.98 + if k % 2 == 0 { -0.03 } else { 0.03 }, h + 1.31 + (k / 2) as f32 * 0.048, 0.03), Vec3::new(0.014, 0.012, 0.004));
+            }
+            b.mat(L_RUSTPAINT, M_DEFAULT, rgb(0.4, 0.4, 0.38), 0.0);
+            b.tube(&[Vec3::new(-0.98, h + 1.5, 0.012), Vec3::new(-0.98, cy - 0.06, 0.012)], &|_| 0.009, 2, false);
+            // a boot scraper let into the step: a bar between two stubs
+            b.mat(L_RUST, M_METAL, rgb(0.3, 0.25, 0.22), 0.0);
+            b.tube(&[Vec3::new(w * 0.5 - 0.5, h - 0.01, d - 0.22), Vec3::new(w * 0.5 - 0.5, h + 0.13, d - 0.22), Vec3::new(w * 0.5 - 0.16, h + 0.13, d - 0.22), Vec3::new(w * 0.5 - 0.16, h - 0.01, d - 0.22)], &|_| 0.008, 2, false);
             // a lamp in a wire cage under the slab
             b.mat(L_WHITE, M_METAL, rgb(0.25, 0.25, 0.25), 0.5);
             b.cyl(Vec3::new(0.0, cy - 0.02, 0.35), Vec3::new(0.0, cy - 0.09, 0.35), 0.06, 0.06, 5, false, true);
@@ -334,7 +419,7 @@ pub(crate) fn porch(b: &mut MeshBuilder, w: f32, d: f32, h: f32, steps: usize, c
 
 /// A balcony (origin on the wall, at the level of its floor): a slab, a rail of steel angle with
 /// sheets between the posts, and whatever the people behind it have made of it.
-pub(crate) fn balcony(b: &mut MeshBuilder, w: f32, d: f32, seed: u32, lod: usize) {
+pub(crate) fn balcony(b: &mut MeshBuilder, w: f32, d: f32, seed: u32, lod: usize, wind: f32) {
     let hw = w * 0.5;
     b.mat(L_CRACKED, M_DEFAULT, rgb(0.66, 0.65, 0.62), 0.0);
     b.uv_scale = 0.5;
@@ -403,21 +488,18 @@ pub(crate) fn balcony(b: &mut MeshBuilder, w: f32, d: f32, seed: u32, lod: usize
         // washing on two lines
         b.mat(L_WHITE, M_DEFAULT, rgb(0.05, 0.05, 0.05), 0.6);
         for z in [d * 0.45, d * 0.8] {
-            b.cyl(Vec3::new(-hw + 0.03, 1.75, z), Vec3::new(hw - 0.03, 1.75, z), 0.004, 0.004, 2, false, false);
+            let line: Vec<Vec3> = (0..=6).map(|k| {
+                let x = lerp(-hw + 0.03, hw - 0.03, k as f32 / 6.0);
+                Vec3::new(x, 1.75 - 0.05 * (1.0 - (x / hw).powi(2)), z)
+            }).collect();
+            b.tube(&line, &|_| 0.004, 2, false);
         }
         for s in [-1.0f32, 1.0] {
             b.mat(L_RUSTPAINT, M_DEFAULT, rgb(0.34, 0.3, 0.27), 0.0);
             b.boxx(Vec3::new(s * (hw - 0.02), 1.4, d - 0.02), Vec3::new(bar, 0.4, bar));
         }
-        for k in 0..4 {
-            let c = [[0.86, 0.86, 0.84], [0.3, 0.42, 0.62], [0.66, 0.2, 0.16], [0.82, 0.78, 0.6], [0.35, 0.5, 0.36]][((seed / 3 + k) % 5) as usize];
-            let (x, cw, drop) = (-hw + 0.3 + k as f32 * (w - 0.6) / 3.5, 0.2 + 0.25 * hf(seed, 50 + k as i32), 0.45 + 0.4 * hf(seed, 54 + k as i32));
-            b.mat(L_CANVAS, M_DEFAULT, rgb(c[0], c[1], c[2]), 0.0);
-            b.uv_scale = 1.5;
-            let z = if k % 2 == 0 { d * 0.8 } else { d * 0.45 };
-            b.wind = 40;
-            b.grid(2, 2, false, |u, v| Vec3::new(x + (u - 0.5) * cw, 1.75 - drop * (1.0 - v), z + (u * 5.0).sin() * 0.02), |u, v| Vec2::new(u * cw, v * drop));
-            b.wind = 0;
+        for (k, z) in [d * 0.45, d * 0.8].iter().enumerate() {
+            crate::town_props::washing_row(b, -hw + 0.12, hw - 0.12, &|x| 1.75 - 0.05 * (1.0 - (x / hw).powi(2)), *z, 0.62, seed * 3 + k as u32, wind, 1);
         }
     } else if what == 2 {
         // a box for geraniums on the rail, a crate and an old sledge stood on end
@@ -674,7 +756,7 @@ fn house(h: &House, lod: usize) -> ModelDesc {
                 3 => {
                     let wn = Win { w: ow, h: oh, depth: DEPTH, frame: h.frame, kind: 2, sill: false };
                     b.with(translate(cx, cy, 0.0), |b| window(b, &wn, lod, room, seed));
-                    b.with(translate(cx, o.y0 - 0.02, 0.0), |b| balcony(b, 2.3, 0.95, seed, lod));
+                    b.with(translate(cx, o.y0 - 0.02, 0.0), |b| balcony(b, 2.3, 0.95, seed, lod, 90.0));
                 }
                 _ => {
                     let frame = if seed % 9 == 0 { rgb(0.3, 0.42, 0.55) } else if seed % 9 == 1 { rgb(0.45, 0.3, 0.2) } else { h.frame };
@@ -914,7 +996,7 @@ fn khrushchyovka(lod: usize) -> ModelDesc {
                     }
                 }
                 if balc {
-                    b.with(translate(cx, base + 0.02, 0.0), |b| balcony(b, 2.9, 1.0, seed * 5 + 1, lod));
+                    b.with(translate(cx, base + 0.02, 0.0), |b| balcony(b, 2.9, 1.0, seed * 5 + 1, lod, if f <= 1 { 90.0 } else { 0.0 }));
                 }
             }
             // entrances: a porch under a slab, the door set back in the stair bay

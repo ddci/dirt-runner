@@ -586,7 +586,9 @@ impl Scene {
                     let a = rng.range(0.0, 6.283);
                     let sc = rng.range(0.7, 1.25);
                     let (x, z) = (t.pos.x + a.cos() * 0.7 * sc, t.pos.z + a.sin() * 0.7 * sc);
-                    if world.aux_at(x, z)[3] < 0.05 {
+                    // (only in the shade of the forest: out in the open, by a road or a yard, there are none)
+                    let ax = world.aux_at(x, z);
+                    if ax[3] < 0.02 && ax[1] < 0.6 {
                         let m = Mat4::from_scale_rotation_translation(Vec3::splat(sc), Quat::from_rotation_y(a), Vec3::new(x, world.base_h(x, z), z));
                         statics.push(StaticInst { center: Vec3::new(x, world.base_h(x, z) + 0.3, z), radius: 0.8 * sc, models: [hill; 3], inst: Instance::new(m, [1.0, 1.0, 1.0, 0.0]), lod_dist: [1e9, 1e9], max_dist: 120.0, shadow_dist: 50.0 });
                         n_hill += 1;

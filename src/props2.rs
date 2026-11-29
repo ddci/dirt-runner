@@ -400,41 +400,18 @@ pub fn laundry() -> ModelDesc {
         Vec3::new(x, rope_y(x), 0.0)
     }).collect();
     b.tube(&rope, &|_| 0.006, 4, false);
-    // cloths: (centre x, width, drop, colour)
-    let items: [(f32, f32, f32, [u8; 4]); 6] = [
-        (-1.75, 0.95, 1.05, rgb(0.86, 0.86, 0.84)),
-        (-0.8, 0.5, 0.62, rgb(0.25, 0.4, 0.62)),
-        (-0.2, 0.42, 0.7, rgb(0.62, 0.14, 0.12)),
-        (0.45, 0.6, 0.45, rgb(0.85, 0.82, 0.7)),
-        (1.15, 0.45, 0.75, rgb(0.3, 0.45, 0.3)),
-        (1.85, 0.7, 0.95, rgb(0.9, 0.9, 0.88)),
+    // what hangs on it: (centre x, width, drop, colour, kind) - a sheet, a towel, a shirt, a pillowcase, trousers, a sheet
+    let items: [(f32, f32, f32, [f32; 3], u32); 6] = [
+        (-1.75, 0.95, 1.05, [0.86, 0.86, 0.84], 0),
+        (-0.8, 0.44, 0.62, [0.25, 0.4, 0.62], 1),
+        (-0.2, 0.66, 0.7, [0.62, 0.14, 0.12], 2),
+        (0.45, 0.56, 0.45, [0.85, 0.82, 0.7], 4),
+        (1.15, 0.4, 0.92, [0.3, 0.45, 0.3], 3),
+        (1.85, 0.7, 0.95, [0.9, 0.9, 0.88], 0),
     ];
-    for (cx, w, drop, col) in items {
-        b.mat(L_CANVAS, M_DEFAULT, col, 0.0);
-        b.uv_scale = 1.5;
-        let rows = 4;
+    for (k, (cx, w, drop, col, kind)) in items.into_iter().enumerate() {
         let z = rng.sf() * 0.01;
-        for side in [false, true] {
-            let base = b.mesh.verts.len() as u32;
-            for j in 0..=rows {
-                let f = j as f32 / rows as f32;
-                b.wind = (f * 255.0) as u8;
-                for (k, dx) in [-0.5f32, 0.5].iter().enumerate() {
-                    let x = cx + dx * w * (1.0 - 0.04 * f);
-                    let n = if side { Vec3::NEG_Z } else { Vec3::Z };
-                    b.v(Vec3::new(x, rope_y(x) - 0.01 - f * drop, z), n, Vec2::new(k as f32 * w, f * drop));
-                }
-            }
-            for j in 0..rows as u32 {
-                let a = base + j * 2;
-                if side {
-                    b.quad_idx(a, a + 2, a + 3, a + 1);
-                } else {
-                    b.quad_idx(a, a + 1, a + 3, a + 2);
-                }
-            }
-        }
-        b.wind = 0;
+        b.with(translate(0.0, 0.0, z), |b| crate::town_props::washing(b, kind, cx - w * 0.5, rope_y(cx), w, drop, col, 2500 + k as u32 * 13, 200.0, 0));
     }
     opaque(b)
 }

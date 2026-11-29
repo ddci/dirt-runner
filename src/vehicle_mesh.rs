@@ -20,7 +20,7 @@ pub const LAMP_POS: [Vec3; 2] = [Vec3::new(3.22, 0.98, -0.80), Vec3::new(3.22, 0
 pub const HOOK: Vec3 = Vec3::new(3.52, 0.4, 0.0);
 pub const EXHAUST: Vec3 = Vec3::new(-0.44, 2.72, 0.98);
 
-const PAINT: [f32; 3] = [0.045, 0.19, 0.36];
+const PAINT: [f32; 3] = [0.052, 0.155, 0.275];
 const PAINT_LIGHT: [f32; 3] = [0.72, 0.70, 0.62];
 const INTERIOR: [f32; 3] = [0.20, 0.24, 0.19];
 const FRAME_COL: [f32; 3] = [0.03, 0.03, 0.033];
@@ -93,6 +93,7 @@ pub fn lamp(b: &mut MeshBuilder, g: &mut MeshBuilder, c: Vec3, fwd: f32, r: f32,
 // ------------------------------------------------------------------------------------------------ wheel
 /// Wheel with axis along local +Z (outer face at +Z), centred at the origin.
 pub fn wheel() -> ModelDesc {
+    use std::f32::consts::{FRAC_PI_2, PI, TAU};
     let mut b = MeshBuilder::new();
     let r = WHEEL_R - 0.032;
     let hw = WHEEL_W * 0.5;
@@ -164,47 +165,147 @@ pub fn wheel() -> ModelDesc {
         b.cyl(Vec3::new(0.25, hw - 0.075, 0.0), Vec3::new(0.268, hw - 0.022, 0.0), 0.006, 0.005, 6, false, true);
         b.mat(L_WHITE, M_DEFAULT, rgb(0.02, 0.02, 0.02), 0.6);
         b.cyl(Vec3::new(0.268, hw - 0.022, 0.0), Vec3::new(0.273, hw - 0.008, 0.0), 0.0075, 0.0065, 6, false, true);
-        // rim
-        b.mat(L_PAINT, M_PAINT, rgb(0.11, 0.115, 0.11), 0.5);
+        // rim: the barrel with its two flanges; the outer one is a split lock ring sprung into its groove
+        let rim_col = rgb(0.105, 0.115, 0.105);
+        b.mat(L_PAINT, M_PAINT, rim_col, 0.5);
         let rim = [
             (0.282, -hw + 0.035),
             (0.262, -hw + 0.055),
             (0.248, -hw + 0.13),
             (0.248, hw - 0.11),
-            (0.262, hw - 0.05),
-            (0.282, hw - 0.032),
-            (0.285, hw - 0.012),
-            (0.262, hw - 0.006),
-            (0.235, hw - 0.035),
-            (0.21, hw - 0.085),
-            (0.16, hw - 0.105),
-            (0.125, hw - 0.095),
+            (0.256, hw - 0.06),
+            (0.262, hw - 0.04),
+            (0.262, hw - 0.022),
+            (0.247, hw - 0.022),
         ];
         b.lathe(&rim, 48, false);
-        // hub with reduction housing
-        b.mat(L_PAINT, M_PAINT, rgb(0.28, 0.07, 0.03), 0.5);
-        b.lathe(&[(0.125, hw - 0.095), (0.125, hw - 0.02), (0.105, hw + 0.03), (0.06, hw + 0.05), (0.0, hw + 0.052)], 16, false);
+        b.mat(L_PAINT, M_PAINT, rgb(0.15, 0.155, 0.14), 0.55);
+        b.lathe(&[(0.262, hw - 0.04), (0.28, hw - 0.034), (0.288, hw - 0.02), (0.284, hw - 0.008), (0.272, hw - 0.004), (0.263, hw - 0.012), (0.2615, hw - 0.022)], 48, false);
+        // (the gap where the ring's two ends meet)
+        b.mat(L_WHITE, M_DEFAULT, rgb(0.01, 0.01, 0.01), 0.9);
+        b.with(Mat4::from_rotation_y(2.1), |b| b.boxx(Vec3::new(0.275, hw - 0.012, 0.0), Vec3::new(0.014, 0.011, 0.0035)));
+        // the disc: pressed steel dished deep into the rim, six hand holes through it. Built ring by ring so
+        // that the holes are really open: the brake drum shows through them.
+        {
+            let disc_y = |r: f32| hw - 0.022 - 0.088 * smoothstep(0.247, 0.15, r);
+            let (na, hole_r, hole_ha, hole_hw, nh) = (192usize, 0.2f32, 0.034f32, 0.0185f32, 6usize);
+            let rings: Vec<f32> = {
+                let mut v = vec![0.247f32, 0.238, 0.229];
+                let mut r = 0.2225f32;
+                while r > 0.1765 {
+                    v.push(r);
+                    r -= 0.0058;
+                }
+                v.extend_from_slice(&[0.168, 0.158, 0.146, 0.132, 0.1]);
+                v
+            };
+            // distance to the nearest hole (a slot with round ends), measured in metres along the disc
+            let hole_sd = |ang: f32, r: f32| -> (f32, Vec2) {
+                let seg = TAU / nh as f32;
+                let da = (ang + seg * 0.5).rem_euclid(seg) - seg * 0.5;
+                let s = da * hole_r;
+                let q = Vec2::new(s.abs() - hole_ha, r - hole_r);
+                let qq = Vec2::new(q.x.max(0.0), q.y);
+                let l = qq.length().max(1e-6);
+                (l - hole_hw, Vec2::new(qq.x / l * s.signum(), qq.y / l))
+            };
+            b.mat(L_PAINT, M_PAINT, rim_col, 0.5);
+            let base = b.mesh.verts.len() as u32;
+            let nr = rings.len();
+            let mut open = vec![false; nr * na];
+            for (j, r0) in rings.iter().enumerate() {
+                for i in 0..=na {
+                    let mut ang = i as f32 / na as f32 * TAU;
+                    let mut r = *r0;
+                    let (d, g) = hole_sd(ang, r);
+                    if d.abs() < 0.0034 {
+                        ang -= g.x * d / hole_r;
+                        r -= g.y * d;
+                    }
+                    let e = 0.002;
+                    let slope = (disc_y(r + e) - disc_y(r - e)) / (2.0 * e);
+                    let (sn, cs) = ang.sin_cos();
+                    let n = Vec3::new(-slope * cs, 1.0, -slope * sn).normalize();
+                    b.v(Vec3::new(cs * r, disc_y(r), sn * r), n, Vec2::new(ang * 0.2, r));
+                }
+                if j + 1 < nr {
+                    for i in 0..na {
+                        let (am, rm) = ((i as f32 + 0.5) / na as f32 * TAU, (r0 + rings[j + 1]) * 0.5);
+                        open[j * na + i] = hole_sd(am, rm).0 < 0.0;
+                    }
+                }
+            }
+            let w = na as u32 + 1;
+            for j in 0..nr as u32 - 1 {
+                for i in 0..na as u32 {
+                    if !open[j as usize * na + i as usize] {
+                        let a = base + j * w + i;
+                        b.quad_idx(a, a + w, a + w + 1, a + 1);
+                    }
+                }
+            }
+            // the pressed lip round every hole
+            b.mat(L_PAINT, M_PAINT, rgb(0.085, 0.09, 0.085), 0.6);
+            for k in 0..nh {
+                let a0 = k as f32 / nh as f32 * TAU;
+                let n = 26;
+                let path: Vec<Vec3> = (0..=n)
+                    .map(|i| {
+                        let t = i as f32 / n as f32 * TAU;
+                        // a stadium: two half circles joined by straights
+                        let (cx, th) = if t < PI { (hole_ha, t - FRAC_PI_2) } else { (-hole_ha, t - FRAC_PI_2) };
+                        let (s, dr) = (cx + th.cos() * hole_hw, th.sin() * hole_hw);
+                        let (ang, r) = (a0 + s / hole_r, hole_r + dr);
+                        Vec3::new(ang.cos() * r, disc_y(r) - 0.003, ang.sin() * r)
+                    })
+                    .collect();
+                let mut path = path;
+                path.push(path[0]);
+                b.tube(&path, &|_| 0.0048, 3, false);
+            }
+        }
+        // the brake drum behind the disc, rusty and dusted with lining
+        b.mat(L_RUST, M_DEFAULT, rgb(0.075, 0.062, 0.055), 0.85);
+        b.lathe(&[(0.225, -hw + 0.11), (0.225, hw - 0.125), (0.19, hw - 0.118), (0.09, hw - 0.118)], 24, false);
         dark(b);
         b.lathe(&[(0.0, -hw + 0.11), (0.248, -hw + 0.11)], 16, true);
-        // wheel nuts on their studs, a filler plug in the hub
+        // the hub: a flange the disc bolts to, the planetary reduction under a bolted cover, a filler plug
+        let hub_col = rgb(0.13, 0.062, 0.045);
+        b.mat(L_PAINT, M_PAINT, hub_col, 0.55);
+        b.lathe(
+            &[(0.1, hw - 0.112), (0.1, hw - 0.05), (0.104, hw - 0.046), (0.104, hw - 0.026), (0.1, hw - 0.02), (0.073, hw - 0.02), (0.064, hw - 0.012), (0.056, hw + 0.014), (0.048, hw + 0.022), (0.02, hw + 0.027), (0.0, hw + 0.027)],
+            20,
+            false,
+        );
+        // (a machined joint face between the cover and the hub)
+        steel(b, 0.3, 0.45);
+        b.cyl(Vec3::new(0.0, hw - 0.05, 0.0), Vec3::new(0.0, hw - 0.046, 0.0), 0.1055, 0.1055, 20, false, false);
+        b.detail = 1;
+        // wheel nuts on their studs: ten, on the flat of the nave
         for k in 0..10 {
-            let a = (k as f32 + 0.5) / 10.0 * std::f32::consts::TAU;
-            chrome(b);
-            b.cyl(Vec3::new(a.cos() * 0.105, hw - 0.03, a.sin() * 0.105), Vec3::new(a.cos() * 0.105, hw + 0.012, a.sin() * 0.105), 0.016, 0.014, 6, false, true);
+            let a = (k as f32 + 0.5) / 10.0 * TAU;
+            let (x, z) = (a.cos() * 0.128, a.sin() * 0.128);
+            let y0 = hw - 0.11;
+            b.mat(L_WHITE, M_METAL, rgb(0.34, 0.31, 0.28), 0.42);
+            b.with(Mat4::from_translation(Vec3::new(x, y0, z)) * Mat4::from_rotation_y(-a), |b| {
+                b.cyl(Vec3::ZERO, Vec3::new(0.0, 0.004, 0.0), 0.021, 0.021, 12, false, true);
+                b.cyl(Vec3::new(0.0, 0.004, 0.0), Vec3::new(0.0, 0.024, 0.0), 0.017, 0.0155, 6, false, true);
+                b.cyl(Vec3::new(0.0, 0.024, 0.0), Vec3::new(0.0, 0.036, 0.0), 0.0085, 0.008, 8, false, true);
+            });
         }
-        chrome(b);
-        b.cyl(Vec3::new(0.0, hw + 0.05, 0.0), Vec3::new(0.0, hw + 0.066, 0.0), 0.022, 0.018, 6, false, true);
-        b.lathe(&[(0.126, hw - 0.03), (0.134, hw - 0.012), (0.128, hw - 0.002), (0.118, hw - 0.006)], 24, false);
+        // cover bolts, the filler plug with its square head, the drain plug on the rim of the cover
         for k in 0..8 {
-            let a = k as f32 / 8.0 * std::f32::consts::TAU;
-            steel(b, 0.45, 0.4);
-            b.cyl(Vec3::new(a.cos() * 0.16, hw - 0.105, a.sin() * 0.16), Vec3::new(a.cos() * 0.16, hw - 0.07, a.sin() * 0.16), 0.015, 0.013, 6, false, true);
+            let a = k as f32 / 8.0 * TAU;
+            b.mat(L_WHITE, M_METAL, rgb(0.4, 0.38, 0.35), 0.4);
+            b.with(Mat4::from_translation(Vec3::new(a.cos() * 0.087, hw - 0.021, a.sin() * 0.087)) * Mat4::from_rotation_y(-a), |b| {
+                b.cyl(Vec3::ZERO, Vec3::new(0.0, 0.009, 0.0), 0.0095, 0.0088, 6, false, true);
+            });
         }
-        for k in 0..5 {
-            let a2 = k as f32 / 5.0 * std::f32::consts::TAU + 0.3;
-            b.mat(L_WHITE, M_DEFAULT, rgb(0.01, 0.01, 0.01), 0.9);
-            b.cyl(Vec3::new(a2.cos() * 0.205, hw - 0.086, a2.sin() * 0.205), Vec3::new(a2.cos() * 0.205, hw - 0.083, a2.sin() * 0.205), 0.026, 0.026, 8, false, true);
-        }
+        b.mat(L_WHITE, M_METAL, rgb(0.42, 0.4, 0.37), 0.4);
+        b.cyl(Vec3::new(0.0, hw + 0.026, 0.0), Vec3::new(0.0, hw + 0.031, 0.0), 0.02, 0.02, 12, false, true);
+        b.cyl(Vec3::new(0.0, hw + 0.031, 0.0), Vec3::new(0.0, hw + 0.041, 0.0), 0.0105, 0.0105, 4, false, true);
+        b.with(Mat4::from_rotation_y(0.9), |b| b.cyl(Vec3::new(0.0605, hw - 0.002, 0.0), Vec3::new(0.071, hw + 0.002, 0.0), 0.008, 0.008, 6, false, true));
+        b.detail = 2;
     });
     ModelDesc { opaque: b.finish(), cutout: Mesh::default() }
 }
@@ -478,7 +579,7 @@ pub fn steering_wheel() -> ModelDesc {
         Vec3::new(a.cos() * 0.044, -0.02, a.sin() * 0.044)
     }).collect();
     b.tube(&hr, &|_| 0.0045, 8, false);
-    b.mat(L_WHITE, M_DEFAULT, rgb(0.42, 0.05, 0.035), 0.22);
+    b.mat(L_WHITE, M_DEFAULT, rgb(0.17, 0.028, 0.022), 0.3);
     b.lathe(&[(0.041, -0.021), (0.037, -0.013), (0.026, -0.008), (0.013, -0.0055), (0.0, -0.005)], 32, false);
     ModelDesc { opaque: b.finish(), cutout: Mesh::default() }
 }
@@ -708,14 +809,21 @@ fn build_frame(b: &mut MeshBuilder, g: &mut MeshBuilder) {
         // brackets from the frame horns, inboard of the wings
         b.rbox(Vec3::new(3.33, 0.46, s * 0.45), Vec3::new(0.26, 0.08, 0.035), 0.01);
         b.rbox(Vec3::new(3.36, 0.5, s * 0.52), Vec3::new(0.22, 0.03, 0.03), 0.01);
-        steel(b, 0.1, 0.45);
-        let ring: Vec<Vec3> = (0..=10)
-            .map(|i| {
-                let a = i as f32 / 10.0 * std::f32::consts::PI - std::f32::consts::FRAC_PI_2;
-                Vec3::new(3.66 + a.cos() * 0.09, 0.3, s * 0.62 + a.sin() * 0.07)
-            })
-            .collect();
-        b.tube(&ring, &|_| 0.02, 6, false);
+        // forged tow hooks under the bar, on plates bolted to the frame horns; red, so they can be found in mud
+        let z = s * 0.63;
+        dark(b);
+        b.rbox(Vec3::new(3.4, 0.2, z), Vec3::new(0.16, 0.05, 0.03), 0.01);
+        b.rbox(Vec3::new(3.3, 0.33, z - s * 0.06), Vec3::new(0.06, 0.1, 0.03), 0.01);
+        b.mat(L_PAINT, M_PAINT, rgb(0.42, 0.045, 0.03), 0.5);
+        let hook = smooth3(&[Vec3::new(3.44, 0.2, z), Vec3::new(3.6, 0.17, z), Vec3::new(3.7, 0.12, z), Vec3::new(3.775, 0.15, z), Vec3::new(3.775, 0.215, z), Vec3::new(3.735, 0.245, z)], 4);
+        let hn = hook.len();
+        b.tube(&hook, &|i| lerp(0.034, 0.016, (i as f32 / (hn - 1) as f32).powf(1.5)), 8, true);
+        steel(b, 0.3, 0.45);
+        b.detail = 1;
+        for dx in [-0.1f32, 0.02] {
+            b.cyl(Vec3::new(3.4 + dx, 0.2, z + s * 0.03), Vec3::new(3.4 + dx, 0.2, z + s * 0.046), 0.018, 0.016, 6, false, true);
+        }
+        b.detail = 2;
         dark(b);
     }
     steel(b, 0.15, 0.4);
@@ -1104,7 +1212,24 @@ fn build_hood(b: &mut MeshBuilder, g: &mut MeshBuilder) {
         b.mat(L_TREAD, M_DEFAULT, rgb(0.62, 0.62, 0.6), 0.0);
         b.uv_scale = 1.6;
         b.rbox(Vec3::new(0.39, 0.468, s * 1.07), Vec3::new(0.44, 0.008, 0.18), 0.006);
+        // the cab is a long way up: a stirrup step hangs under the board on two flat hangers, its tread a
+        // strip of the same chequer plate bent up at the back
+        b.rbox(Vec3::new(0.62, -0.045, s * 1.235), Vec3::new(0.2, 0.007, 0.075), 0.005);
         b.uv_scale = 1.0;
+        dark(b);
+        for dx in [-0.19f32, 0.19] {
+            b.boxx(Vec3::new(0.62 + dx, 0.2, s * 1.29), Vec3::new(0.022, 0.255, 0.005));
+            b.boxx(Vec3::new(0.62 + dx, -0.052, s * 1.235), Vec3::new(0.022, 0.006, 0.07));
+        }
+        b.boxx(Vec3::new(0.62, -0.052, s * 1.165), Vec3::new(0.2, 0.02, 0.005));
+        steel(b, 0.35, 0.4);
+        b.detail = 1;
+        for dx in [-0.19f32, 0.19] {
+            for y in [0.4f32, 0.3] {
+                b.cyl(Vec3::new(0.62 + dx, y, s * 1.294), Vec3::new(0.62 + dx, y, s * 1.303), 0.009, 0.008, 6, false, true);
+            }
+        }
+        b.detail = 2;
     }
 }
 
@@ -1396,7 +1521,22 @@ fn build_cab(b: &mut MeshBuilder, g: &mut MeshBuilder) {
         let m0 = Vec3::new(1.15, 1.7, s * 1.05);
         let m1 = Vec3::new(1.3, 1.9, s * 1.42);
         let m2 = Vec3::new(1.12, 2.1, s * 1.03);
-        b.tube(&[m0, m1, m2], &|_| 0.012, 10, false);
+        b.tube(&[m0, m1, m2], &|_| 0.017, 10, false);
+        // a brace back to the door pillar, and the feet the arms are bolted through
+        b.tube(&[m1 + Vec3::new(-0.01, 0.06, -s * 0.02), Vec3::new(0.9, 1.92, s * 1.045)], &|_| 0.011, 8, false);
+        dark(b);
+        for (f, h) in [(m0, 0.045f32), (m2, 0.045), (Vec3::new(0.9, 1.92, s * 1.045), 0.03)] {
+            b.boxx(Vec3::new(f.x, f.y, s * (f.z.abs() - 0.012)), Vec3::new(h, 0.03, 0.012));
+        }
+        steel(b, 0.4, 0.4);
+        b.detail = 1;
+        for f in [m0, m2] {
+            for dx in [-0.028f32, 0.028] {
+                b.cyl(Vec3::new(f.x + dx, f.y, s * (f.z.abs() - 0.002)), Vec3::new(f.x + dx, f.y, s * (f.z.abs() + 0.008)), 0.008, 0.007, 6, false, true);
+            }
+        }
+        b.detail = 2;
+        chrome(b);
         // air horns on the roof: a long trumpet and a short one
         for (k, len) in [(0.0f32, 0.46f32), (1.0, 0.36)] {
             let z = s * (0.22 + 0.11 * k);
@@ -1408,11 +1548,23 @@ fn build_cab(b: &mut MeshBuilder, g: &mut MeshBuilder) {
         // (black pressed-steel backs: only the glass is bright)
         dark(b);
         b.rbox(m1 + Vec3::new(0.0, -0.02, s * 0.03), Vec3::new(0.022, 0.17, 0.09), 0.021);
-        b.tube(&[m0, m1 + Vec3::new(0.0, -0.1, 0.0)], &|_| 0.009, 6, false);
+        b.tube(&[m0, m1 + Vec3::new(0.0, -0.1, 0.0)], &|_| 0.012, 6, false);
+        // the clamp that holds the head to the arm
+        b.rbox(m1 + Vec3::new(0.012, 0.0, 0.0), Vec3::new(0.024, 0.03, 0.03), 0.008);
         b.mat(L_WHITE, M_METAL, rgb(0.97, 0.98, 0.99), 0.02);
         b.boxx(m1 + Vec3::new(-0.0235, -0.02, s * 0.03), Vec3::new(0.002, 0.155, 0.078));
-        dark(b);
-        b.with(translate(1.275, 1.575, s * 0.45) * Mat4::from_rotation_z(0.2) * Mat4::from_rotation_x(s * 0.85), |b| b.rbox(Vec3::new(0.012, 0.21, 0.0), Vec3::new(0.008, 0.21, 0.011), 0.004));
+        // wipers, parked low across the glass: a spindle through the scuttle, a sprung arm, the blade in its
+        // steel bridge with a rubber edge
+        let gx = |y: f32| 1.27 - (y - 1.56) * 0.2;
+        let piv = Vec3::new(gx(1.545) + 0.012, 1.545, s * 0.16);
+        let tip = Vec3::new(gx(1.67) + 0.03, 1.67, s * 0.56);
+        steel(b, 0.25, 0.4);
+        b.cyl(piv - Vec3::X * 0.02, piv + Vec3::X * 0.022, 0.014, 0.012, 8, false, true);
+        b.tube(&[piv + Vec3::X * 0.02, piv.lerp(tip, 0.3) + Vec3::X * 0.022, tip], &|i| if i == 0 { 0.008 } else { 0.0055 }, 6, true);
+        let (ba, bb) = (Vec3::new(gx(1.625) + 0.02, 1.625, s * 0.3), Vec3::new(gx(1.715) + 0.02, 1.715, s * 0.82));
+        b.tube(&[ba, ba.lerp(bb, 0.25) + Vec3::X * 0.012, tip + Vec3::X * 0.002, ba.lerp(bb, 0.75) + Vec3::X * 0.012, bb], &|_| 0.0045, 5, true);
+        b.mat(L_RUBBER, M_RUBBER, rgb(0.03, 0.03, 0.03), 0.0);
+        b.tube(&[ba - Vec3::X * 0.004, bb - Vec3::X * 0.004], &|_| 0.0075, 5, true);
     }
     // cab floor (rubber mat) and underside
     b.mat(L_RUBBER, M_RUBBER, rgb(0.06, 0.06, 0.06), 0.0);
@@ -1847,6 +1999,43 @@ fn build_bed(b: &mut MeshBuilder) {
             b.cyl(Vec3::new(x0 - 0.024, y, z), Vec3::new(x0 - 0.034, y, z), 0.012, 0.009, 6, false, true);
         }
     }
+    // the boards drop: strap hinges at the foot of every stake, their barrels on the sill; at each rear corner
+    // two hook latches that hold tailboard to side, every one with its pin on a short chain
+    for s in [-1.0f32, 1.0] {
+        let mut x = x0 + 0.06;
+        while x <= x1 + 0.01 {
+            steel(b, 0.16, 0.5);
+            b.cyl(Vec3::new(x - 0.075, floor - 0.012, s * (hw + 0.04)), Vec3::new(x + 0.075, floor - 0.012, s * (hw + 0.04)), 0.019, 0.019, 8, true, true);
+            b.boxx(Vec3::new(x, floor - 0.075, s * (hw + 0.012)), Vec3::new(0.06, 0.05, 0.008));
+            steel(b, 0.3, 0.45);
+            b.cyl(Vec3::new(x - 0.085, floor - 0.012, s * (hw + 0.04)), Vec3::new(x + 0.085, floor - 0.012, s * (hw + 0.04)), 0.008, 0.008, 6, true, true);
+            x += (x1 - x0 - 0.12) / 4.0;
+        }
+        for y in [floor + 0.105, floor + 0.515] {
+            let zc = s * (hw + 0.004);
+            steel(b, 0.14, 0.5);
+            // the plate on the side board, the hook that reaches round the corner, the staple it bites on
+            b.boxx(Vec3::new(x0 + 0.2, y, s * (hw + 0.005)), Vec3::new(0.075, 0.026, 0.006));
+            let hook = smooth3(&[Vec3::new(x0 + 0.2, y, zc + s * 0.012), Vec3::new(x0 + 0.02, y, zc + s * 0.046), Vec3::new(x0 - 0.045, y, zc + s * 0.03), Vec3::new(x0 - 0.045, y, zc - s * 0.05), Vec3::new(x0 - 0.02, y, zc - s * 0.07)], 3);
+            b.tube(&hook, &|_| 0.009, 6, true);
+            b.boxx(Vec3::new(x0 - 0.02, y, zc - s * 0.085), Vec3::new(0.012, 0.03, 0.02));
+            // the pin, and its chain hanging in a loop from the board above
+            steel(b, 0.4, 0.4);
+            b.cyl(Vec3::new(x0 + 0.27, y + 0.045, s * (hw + 0.018)), Vec3::new(x0 + 0.27, y - 0.05, s * (hw + 0.018)), 0.007, 0.005, 6, true, true);
+            let chain: Vec<Vec3> = (0..=8)
+                .map(|k| {
+                    let t = k as f32 / 8.0;
+                    Vec3::new(lerp(x0 + 0.27, x0 + 0.4, t), y + 0.045 - 0.07 * (1.0 - (t * 2.0 - 1.0).powi(2)) + 0.04 * t, s * (hw + 0.012 + 0.004 * (k % 2) as f32))
+                })
+                .collect();
+            b.tube(&chain, &|_| 0.004, 4, false);
+        }
+    }
+    for z in [-hw + 0.1, -0.4, 0.4, hw - 0.1] {
+        steel(b, 0.16, 0.5);
+        b.cyl(Vec3::new(x0 - 0.03, floor - 0.012, z - 0.075), Vec3::new(x0 - 0.03, floor - 0.012, z + 0.075), 0.019, 0.019, 8, true, true);
+        b.boxx(Vec3::new(x0 - 0.01, floor - 0.075, z), Vec3::new(0.008, 0.05, 0.06));
+    }
     // what is written on it: the owner and the fleet number stencilled on the sides, the load and the tyre
     // pressure, the registration again by hand on the tailboard, a speed disc
     for s in [-1.0f32, 1.0] {
@@ -1858,6 +2047,10 @@ fn build_bed(b: &mut MeshBuilder) {
     }
     b.decal(decal::TAIL_NUMBER, Vec3::new(x0 - 0.0115, floor + 0.31, 0.0), Vec3::new(0.0, 0.0, 0.34), Vec3::new(0.0, 0.057, 0.0), 0.7);
     b.decal(decal::SPEED_DISC, Vec3::new(x0 - 0.0115, floor + 0.31, 0.76), Vec3::new(0.0, 0.0, 0.11), Vec3::new(0.0, 0.11, 0.0), 0.5);
+    // the depot's legend on both cab doors
+    for s in [-1.0f32, 1.0] {
+        b.decal(decal::DOOR_LEGEND, Vec3::new(0.5, 0.9, s * 1.0625), Vec3::new(s * 0.36, 0.0, 0.0), Vec3::new(0.0, 0.03, 0.0), 0.7);
+    }
     // the maker's plate, riveted to the toolbox
     b.decal(decal::DATA_PLATE, Vec3::new(-0.72, 0.62, -1.1825), Vec3::new(-0.07, 0.0, 0.0), Vec3::new(0.0, 0.035, 0.0), 0.35);
     // mudguards over the bogie

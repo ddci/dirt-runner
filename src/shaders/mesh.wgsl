@@ -331,7 +331,7 @@ fn shade_mesh(in: VOut, front: bool, alpha: f32) -> vec4f {
         let hue = hash12(wid + 7.3);
         var lampc = mix(vec3f(1.0, 0.56, 0.24), vec3f(1.0, 0.8, 0.5), smoothstep(0.2, 0.8, hue));
         if (hue > 0.9) { lampc = vec3f(0.45, 0.62, 1.0) * (0.75 + 0.25 * sin(G.cam_pos.w * 9.0 + hue * 40.0) * sin(G.cam_pos.w * 2.3)); }
-        let folds = 0.62 + 0.38 * sin((in.wp.x + in.wp.z) * 46.0 + sin(in.wp.y * 3.0) * 1.5);
+        let folds = 0.84 + 0.16 * sin((in.wp.x + in.wp.z) * 46.0 + sin(in.wp.y * 3.0) * 1.5);
         let pool = 0.55 + 0.45 * saturate(1.0 - fract(in.wp.y * 0.6 + hue));
         emissive = (min(albedo, vec3f(0.3)) * 1.6 + vec3f(0.12)) * lampc * dark * lit * 1.7 * folds * pool;
         // somebody is at home: now and then a figure crosses between the lamp and the window
@@ -528,22 +528,28 @@ fn shade_mesh(in: VOut, front: bool, alpha: f32) -> vec4f {
     // a working truck's paint: sun-faded on top, chipped to primer and rust along edges and sills
     if (in.fade.w > 0.5 && in.fade.w < 1.5 && model == M_PAINT && vdist_m < 45.0) {
         let q = in.lp;
+        let vanf = step(0.5, G.veh_wade.z);
         // (the van sits lower: its rust keeps to the sills and the arches)
-        let low = 1.0 - smoothstep(mix(0.45, -0.1, G.veh_wade.z), mix(1.25, 0.32, G.veh_wade.z), q.y);
+        let low = 1.0 - smoothstep(mix(0.45, -0.1, vanf), mix(1.25, 0.32, vanf), q.y);
         // curvature of the surface in 1/m: high on the rounded edges of panels
         let curv = length(fwidth(normalize(in.n))) / max(length(fwidth(in.wp)), 1e-5);
         let edge = smoothstep(9.0, 34.0, curv);
         let blot = fbm(q.xy * 5.0 + q.zz * 4.3 + vec2f(3.1, 7.7));
         let fine = onoise(q.xy * 31.0 + q.zz * 27.0);
-        let rustm = smoothstep(0.7, 0.84, blot * 0.75 + fine * 0.25 + low * 0.2 + edge * 0.3) * (0.3 + 0.65 * low + 0.5 * edge);
-        let rtex = textureSampleLevel(tex_albedo, samp_repeat, q.xy * 0.9 + q.zz * 0.7, 20, 1.0).rgb;
-        let rust = mix(vec3f(0.19, 0.075, 0.03), vec3f(0.36, 0.17, 0.07), saturate(luma(rtex) * 1.6)) * (0.7 + 0.6 * onoise(q.xy * 140.0 + q.zz * 120.0));
-        // sun and weather take the gloss off the top surfaces
-        let fade_k = smoothstep(0.3, 0.9, n.y) * (0.5 + 0.5 * vnoise(q.xz * 2.3));
-        albedo = mix(albedo, albedo * 1.12 + vec3f(0.035), fade_k * 0.5);
-        albedo *= 0.9 + 0.2 * fbm(q.xy * 1.7 + q.zz * 1.3);
-        rough = mix(rough, 0.5, fade_k * 0.5);
-        s.clearcoat *= 1.0 - fade_k * 0.45;
+        let grain = onoise(q.xy * 140.0 + q.zz * 120.0);
+        // ---- the colour itself. Thirty summers have chalked everything that faces the sky: the pigment
+        // goes before the lightness does, so the tops are pale and milky and the flanks keep their depth.
+        // No two panels have aged alike, and rain has drawn the chalk down the sides in faint runs.
+        let upf = smoothstep(0.1, 0.85, n.y);
+        let cloud = fbm(q.xz * 1.6 + q.yy * 1.1 + 4.0);
+        let chalk = saturate(upf * (0.5 + 0.7 * cloud) + 0.22 * smoothstep(0.35, 0.75, cloud));
+        let base_l = luma(albedo);
+        albedo = mix(albedo, mix(vec3f(base_l), albedo, 0.5) * 1.5 + vec3f(0.028, 0.03, 0.03), chalk * 0.72);
+        albedo *= 0.84 + 0.3 * fbm(q.xy * 1.7 + q.zz * 1.3);
+        let wash = smoothstep(0.5, 0.92, vnoise(vec2f((q.x + q.z * 0.7) * 26.0, q.y * 1.2 + cloud * 2.0))) * (1.0 - upf);
+        albedo = mix(albedo, albedo * 0.78 + vec3f(0.05, 0.048, 0.042), wash * 0.3);
+        rough = mix(rough, 0.62, saturate(chalk * 0.85 + wash * 0.3));
+        s.clearcoat *= 1.0 - saturate(chalk * 0.8 + wash * 0.3);
         // branches drag along the flanks: bundles of long fine scratches, most only through the lacquer,
         // some down to the primer; and everywhere the faint swirl of years of wiping
         let along = vec2f(q.x * 2.2 + q.z * 1.5, (q.y + q.x * 0.06) * 210.0);
@@ -557,17 +563,73 @@ fn shade_mesh(in: VOut, front: bool, alpha: f32) -> vec4f {
         s.clearcoat *= 1.0 - scr * 0.85;
         let swirl = vnoise(vec2f(length(q.xy - floor(q.xy * 0.7 + 0.5) / 0.7) * 300.0, q.z * 3.0));
         s.clearcoat *= 0.9 + 0.1 * swirl;
+        // red oxide primer, the coat under the colour
+        let primer_c = mix(vec3f(0.3, 0.125, 0.085), vec3f(0.27, 0.25, 0.23), 0.35 + 0.3 * fine);
+        // ---- hands and boots. Round every door handle the colour is rubbed through to primer and then
+        // to bright steel; the sills under the doors are kicked grey by boots climbing in
+        var hd = 9.0;
+        var kick = 0.0;
+        if (vanf < 0.5) {
+            hd = length(vec2f((q.x - 0.03) * 0.8, (q.y - 1.25) * 1.2));
+            kick = (1.0 - smoothstep(0.62, 0.92, q.y)) * smoothstep(-0.3, -0.1, q.x) * (1.0 - smoothstep(1.0, 1.25, q.x));
+        } else {
+            hd = length(vec2f(min(min(abs(q.x - 0.95), abs(q.x - 0.02)), abs(q.x + 2.0)), (q.y - 0.66) * 1.25));
+            kick = (1.0 - smoothstep(0.03, 0.2, q.y)) * smoothstep(0.0, 0.15, q.x) * (1.0 - smoothstep(1.75, 1.9, q.x)) * 0.8;
+        }
+        let flank = smoothstep(0.7, 0.95, abs(normalize(in.n).z));
+        let hand = (1.0 - smoothstep(0.0, 0.26, hd + (blot - 0.5) * 0.3)) * flank;
+        // (never a clean disc: the paint goes thin and matt first, and gives way in the grain of the wiping)
+        let wipe = vnoise(vec2f(q.x * 9.0 + q.y * 4.0, (q.y - q.x * 0.4) * 90.0));
+        let rubbed = max(hand * smoothstep(0.35, 0.75, wipe * 0.6 + fine * 0.5 + hand * 0.35), kick * flank * smoothstep(0.4, 0.72, fine * 0.6 + blot * 0.5));
+        albedo = mix(albedo, albedo * 1.18 + vec3f(0.03), saturate(hand * 1.4) * 0.5);
+        albedo = mix(albedo, primer_c, rubbed * 0.7);
+        rough = mix(rough, 0.68, max(rubbed, hand * 0.7));
+        s.clearcoat *= 1.0 - max(rubbed, saturate(hand * 1.3));
         // scuffs and knocks low down and on the corners: dull grey rubs
         let knock = smoothstep(0.66, 0.8, fbm(q.xy * 9.0 + q.zz * 7.0 + 41.0)) * (0.25 + 0.75 * low) * (0.4 + 0.6 * edge);
         albedo = mix(albedo, mix(albedo, vec3f(0.22, 0.22, 0.21), 0.6), knock * 0.7);
         rough = mix(rough, 0.7, knock * 0.7);
         s.clearcoat *= 1.0 - knock * 0.8;
-        // chips down to grey primer on the edges, rust where it has gone through
+        // ---- rust. It starts where water sits (sills, seams, the rolled edges) and eats outwards; round
+        // every patch the paint has let go in rings: bare brown metal in the middle, a rim of primer where
+        // the colour has flaked off but the undercoat holds, then a pale lip of lifted, milky paint
+        // (water sits in the broad rolls of fenders and sills; a thin rail or a pillar sheds it)
+        let roll = smoothstep(7.0, 12.0, curv) * (1.0 - smoothstep(22.0, 36.0, curv));
+        let rf = blot * 0.75 + fine * 0.25 + low * mix(0.2, 0.15, vanf) + roll * mix(0.24, 0.09, vanf) - 0.07 * (1.0 - low) * (1.0 - roll);
+        let rustm = smoothstep(0.765, 0.8, rf);
+        let ring = smoothstep(0.715, 0.75, rf) * (1.0 - rustm);
+        let lift = smoothstep(0.67, 0.71, rf) * (1.0 - smoothstep(0.715, 0.74, rf));
+        let rtex = textureSampleLevel(tex_albedo, samp_repeat, q.xy * 0.9 + q.zz * 0.7, 20, 1.0).rgb;
+        // (old rust is dark and scaly in the middle, powdery orange only at its growing edge)
+        let core = smoothstep(0.8, 0.9, rf);
+        let rust = mix(vec3f(0.2, 0.097, 0.045), vec3f(0.085, 0.047, 0.03), core * (0.5 + 0.5 * grain)) * (0.55 + 0.9 * saturate(luma(rtex) * 1.6)) * (0.75 + 0.5 * grain);
+        // tears: under a rusting seam the rain carries brown down the paint
+        let rf_up = fbm(vec2f(q.x, q.y + 0.09) * 5.0 + q.zz * 4.3 + vec2f(3.1, 7.7)) * 0.75 + fine * 0.1 + 0.075 + low * 0.2 + edge * 0.15;
+        let rf_up2 = fbm(vec2f(q.x, q.y + 0.2) * 5.0 + q.zz * 4.3 + vec2f(3.1, 7.7)) * 0.75 + 0.14 + low * 0.2;
+        let tearn = smoothstep(0.35, 0.75, vnoise(vec2f((q.x + q.z * 0.8) * 55.0, q.y * 2.0)));
+        let tear = max(smoothstep(0.75, 0.82, rf_up), smoothstep(0.77, 0.84, rf_up2) * 0.6) * tearn * (1.0 - upf) * (1.0 - rustm);
+        albedo = mix(albedo, albedo * vec3f(0.6, 0.4, 0.27) + vec3f(0.02, 0.008, 0.0), tear * 0.6);
+        rough = mix(rough, 0.7, tear * 0.5);
+        s.clearcoat *= 1.0 - tear * 0.6;
+        // chips down to primer on the edges
         let chip = edge * smoothstep(0.62, 0.7, fine) * 0.7;
-        albedo = mix(albedo, vec3f(0.2, 0.2, 0.195), chip * (1.0 - rustm));
-        albedo = mix(albedo, rust, saturate(rustm));
-        rough = mix(rough, 0.85, saturate(rustm + chip * 0.5));
-        s.clearcoat *= 1.0 - saturate(rustm + chip);
+        albedo = mix(albedo, primer_c * 0.9, chip * (1.0 - rustm));
+        albedo = mix(albedo, albedo * 1.3 + vec3f(0.05), lift * 0.7);
+        albedo = mix(albedo, primer_c * (0.8 + 0.4 * grain), ring * 0.92);
+        albedo = mix(albedo, rust, rustm);
+        rough = mix(rough, 0.88, saturate(rustm + ring * 0.8 + chip * 0.5 + lift * 0.4));
+        s.clearcoat *= 1.0 - saturate(rustm + ring + chip + lift * 0.7);
+        if (rustm + ring > 0.01) {
+            // the scale stands proud of the pit round it: a little relief so the light catches the rim
+            let hgt = (rustm * (0.4 + 0.6 * grain) - ring * 0.5) * 0.0012;
+            let sx = dpdx(in.wp);
+            let sy = dpdy(in.wp);
+            let r1 = cross(sy, n);
+            let r2 = cross(n, sx);
+            let det = dot(sx, r1);
+            n = normalize(abs(det) * n - sign(det) * (dpdx(hgt) * r1 + dpdy(hgt) * r2));
+            s.ao *= 1.0 - 0.25 * rustm * (1.0 - grain);
+        }
     }
 
     // rain: surfaces open to the sky darken and shine; water beads on paint and metal
@@ -623,44 +685,74 @@ fn shade_mesh(in: VOut, front: bool, alpha: f32) -> vec4f {
             let r = length(in.lp.xy);
             let tread = smoothstep(0.5, 0.6, r);
             // mud packs into the grooves between the lugs first; the lug faces are wiped by the road
-            let groove = tread * (1.0 - smoothstep(0.618, 0.64, r));
-            let amount = dirt * (0.35 + 0.5 * tread + 0.9 * groove);
+            let groove = tread * (1.0 - smoothstep(0.612, 0.634, r));
+            // what the wheel flings at itself packs where it cannot be thrown off again: under the lip of
+            // the rim, in the corner where the disc meets the hub, on the shoulder blocks. Never evenly:
+            // it sits in arcs and clumps, and the proud faces (hub cover, nuts, lug faces) stay bare
+            let clump = vnoise(in.lp.xy * 7.0 + in.lp.zz * 3.0) * 0.6 + vnoise(in.lp.xy * 19.0 + 5.0) * 0.4;
+            let lip = smoothstep(0.19, 0.245, r) * (1.0 - smoothstep(0.264, 0.28, r));
+            let nave = smoothstep(0.094, 0.104, r) * (1.0 - smoothstep(0.11, 0.165, r)) * (1.0 - smoothstep(0.125, 0.18, in.lp.z));
+            let dish = (lip * 0.95 + nave * 0.8) * smoothstep(0.25, 0.6, clump) * step(0.0, in.lp.z);
+            let shoulder = smoothstep(0.45, 0.53, r) * (1.0 - tread) * smoothstep(0.4, 0.7, clump);
+            let amount = dirt * (0.3 + 0.5 * tread + 0.9 * groove + 0.75 * dish + 0.4 * shoulder);
             cake = smoothstep(0.45, 0.7, amount + (nz - 0.5) * 0.25);
+            // spatter: fine dots everywhere, long drops flung outwards along the radius on the walls
+            let ang = atan2(in.lp.y, in.lp.x);
+            let flung = smoothstep(0.62, 0.8, vnoise(vec2f(ang * 38.0, r * 7.0 + in.lp.z * 3.0))) * (1.0 - tread) * smoothstep(0.27, 0.34, r);
             spat = smoothstep(0.66, 0.76, fine * 0.6 + vnoise(in.lp.xy * 71.0) * 0.4) * smoothstep(0.2, 0.5, amount);
+            spat = max(spat, flung * smoothstep(0.3, 0.7, dirt) * 0.8);
         } else if (kind > 0.5) {
-            // bodywork, in chassis coordinates: x forward, y up, z right
+            // bodywork, in chassis coordinates: x forward, y up, z right; the hubs are at y = 0.
+            // Mud is not a tide that rises evenly. A wheel packs it into its own arch and on whatever hangs
+            // behind it; it throws the rest off along the tangent, up and back, as drops that land in streaks
+            // pointing away from the wheel; what the road throws up cakes the sills and the belly. Higher
+            // up there is only spatter, thinning out to nothing.
             let vanf = step(0.5, G.veh_wade.z);
-            let low = 1.0 - smoothstep(mix(0.35, -0.05, vanf), mix(1.55, 0.62, vanf), in.lp.y);
-            // each wheel throws a fan of mud up and back along the flanks
+            let wr = mix(0.64, 0.43, vanf);
+            let wy = mix(0.0, -0.03, vanf);
+            var arch = 0.0;
             var fan = 0.0;
             var streak = 0.0;
             for (var a = 0; a < 3; a++) {
                 let ax = mix(array<f32, 3>(2.30, -1.60, -2.95)[a], array<f32, 3>(1.15, -1.15, -1.15)[a], vanf);
-                let d = vec2f(in.lp.x - ax + 0.35, in.lp.y - mix(0.64, 0.05, vanf));
-                let rr = length(d * vec2f(0.75, 1.0));
-                let f = 1.0 - smoothstep(0.75, 2.1, rr);
+                let d = vec2f(in.lp.x - ax, in.lp.y - wy);
+                let dist = length(d);
+                arch = max(arch, 1.0 - smoothstep(wr + 0.06, wr + 0.36, dist));
+                // (most of it leaves the tyre behind the wheel and above the hub)
+                let back = smoothstep(0.45, -0.55, d.x / max(dist, 0.01));
+                let reach = 1.0 - smoothstep(wr, wr + mix(1.15, 0.8, vanf), dist);
+                let f = reach * reach * (0.3 + 0.7 * back);
                 fan = max(fan, f);
-                // radial streaks
                 let ang = atan2(d.y, d.x);
-                streak = max(streak, f * smoothstep(0.45, 0.8, vnoise(vec2f(ang * 9.0 + f32(a) * 5.0, rr * 1.3 + in.lp.z * 0.7))));
+                let ray = vnoise(vec2f(ang * 46.0 + f32(a) * 5.0, dist * 2.2 + in.lp.z * 0.7)) * 0.6 + vnoise(vec2f(ang * 17.0 + f32(a) * 3.0, dist * 0.9)) * 0.4;
+                streak = max(streak, f * ray);
             }
-            let flank = smoothstep(0.5, 0.95, abs(in.lp.z));
-            fan *= mix(0.2, 1.0, flank) * (1.0 - smoothstep(mix(1.25, 0.55, vanf), mix(2.0, 1.0, vanf), in.lp.y));
-            streak *= mix(0.2, 1.0, flank) * (1.0 - smoothstep(mix(1.4, 0.6, vanf), mix(2.2, 1.1, vanf), in.lp.y));
-            // flat tops stay cleaner than the flanks
-            let top = mix(1.0, 0.4, smoothstep(0.5, 0.9, n.y));
-            // the tail and the underside catch everything
-            let rear = smoothstep(-3.2, -3.9, in.lp.x) * (1.0 - vanf);
-            let under = smoothstep(0.3, -0.6, n.y) * smoothstep(1.6, 0.9, in.lp.y) * (1.0 - vanf);
-            // where mud builds up is decided by place (low down, behind the wheels, underneath);
-            // noise only frays the edge of it
-            let amount = dirt * (0.05 + 0.85 * low * low + 0.9 * fan + 0.4 * rear + 0.7 * under) * top;
-            cake = smoothstep(0.42, 0.62, amount + (nz - 0.5) * 0.22);
-            // fine splatter only round the fringe of the thick mud and in the fans
-            let dots = vnoise(in.lp.xy * 71.0 + in.lp.zz * 57.0) * 0.5 + vnoise(in.lp.xy * 163.0 + in.lp.zz * 131.0) * 0.5;
-            let fringe = smoothstep(0.18, 0.42, amount) * (1.0 - smoothstep(0.5, 0.75, amount));
-            spat = smoothstep(0.66, 0.74, dots) * fringe;
-            spat = max(spat, streak * smoothstep(0.25, 0.8, dirt) * 0.6 * fringe);
+            let side = smoothstep(0.45, 0.9, abs(in.lp.z));
+            // height above the road, and the ragged line the road spray reaches to
+            let hg = in.lp.y + wr;
+            let rag = (nz - 0.5) * 0.5 + (fine - 0.5) * 0.12;
+            let sill = 1.0 - smoothstep(mix(0.5, 0.3, vanf), mix(1.0, 0.62, vanf), hg + rag);
+            let splash_top = 1.0 - smoothstep(mix(1.35, 0.85, vanf), mix(2.4, 1.55, vanf), hg + rag * 0.6);
+            let facing_down = smoothstep(0.25, -0.5, n.y);
+            let under = facing_down * (1.0 - smoothstep(mix(0.7, 0.35, vanf), mix(1.5, 0.8, vanf), hg));
+            let rear = smoothstep(-3.3, -3.95, in.lp.x) * (1.0 - vanf) * (1.0 - smoothstep(1.0, 1.7, hg));
+            // flat tops shed what lands on them unless it is thick
+            let top = mix(1.0, 0.55, smoothstep(0.5, 0.9, n.y));
+            let amount = dirt * (1.15 * arch * mix(0.55, 1.0, side) + 0.95 * sill * sill + 0.75 * under + 0.3 * rear) * top;
+            cake = smoothstep(0.5, 0.74, amount + (nz - 0.5) * 0.2);
+            // spatter: three sizes of drop, more of them the nearer the wheel that threw them
+            let dens = saturate(dirt * (0.95 * fan * mix(0.35, 1.0, side) + 0.5 * sill + 0.3 * rear + 0.12) * splash_top * (1.0 - cake));
+            let d1 = vnoise(in.lp.xy * 163.0 + in.lp.zz * 131.0);
+            let d2 = vnoise(in.lp.xy * 61.0 + in.lp.zz * 47.0 + 9.0);
+            let d3 = vnoise(in.lp.xy * 23.0 + in.lp.zz * 19.0 + 4.0);
+            // (a clean truck has none at all: the thresholds only come within reach of the noise as it gets dirty)
+            let dk = smoothstep(0.06, 0.9, dens);
+            let t1 = mix(1.04, 0.62, dk);
+            let t2 = mix(1.05, 0.68, dk);
+            let t3 = mix(1.08, 0.76, dk);
+            let drops = max(max(smoothstep(t1, t1 + 0.04, d1), smoothstep(t2, t2 + 0.03, d2)), smoothstep(t3, t3 + 0.02, d3));
+            spat = max(drops, smoothstep(0.62 - dk * 0.2, 0.78 - dk * 0.2, streak + dk * 0.35) * smoothstep(0.15, 0.5, dk));
+            spat = min(spat * 1.7, 1.0);
         } else {
             let hrel = in.wp.y - G.veh_pos.y;
             let low = 1.0 - smoothstep(-0.5, 1.5, hrel);
@@ -671,7 +763,7 @@ fn shade_mesh(in: VOut, front: bool, alpha: f32) -> vec4f {
         // part's own coordinates so that it stays put as the truck moves
         let nl = abs(normalize(cross(dpdx(in.lp), dpdy(in.lp))));
         let tw = nl * nl * nl / max(dot(nl * nl, nl), 1e-4);
-        let ms = 1.35;
+        let ms = 2.3;
         let tx = textureSample(tex_albedo, samp_repeat, in.lp.zy * ms, 4);
         let ty = textureSample(tex_albedo, samp_repeat, in.lp.xz * ms, 4);
         let tz = textureSample(tex_albedo, samp_repeat, in.lp.xy * ms, 4);
@@ -680,18 +772,51 @@ fn shade_mesh(in: VOut, front: bool, alpha: f32) -> vec4f {
         // ... with a thin smear of splashes round every thick patch
         let thin = smoothstep(0.08, 0.5, cake) * smoothstep(0.35, 0.7, fine * 0.6 + mtex.a * 0.5);
         cake = smoothstep(0.3, 0.75, cake + (mtex.a - 0.5) * 0.45 * smoothstep(0.0, 0.25, cake));
-        let m = max(max(cake, spat * 0.5), thin * 0.45);
         // thick mud stays wet longest; wet mud is dark with a dull sheen, dried mud pale and dusty
         let wk = saturate(wetm * (0.6 + 0.8 * cake) + (fine - 0.5) * 0.3 * wetm);
-        let mud_col = mix(vec3f(luma(mtex.rgb)), mtex.rgb, 0.8) * mix(vec3f(1.45, 1.38, 1.26), vec3f(1.0, 0.98, 0.95), wk);
+        let dry = 1.0 - wk;
+        // drying, the mud shrinks and breaks into plates the size of a coin. Every plate dries to its own
+        // shade and curls at the rim; the thin ones let go and fall, and leave only a dusty ghost behind
+        var crack = 0.0;
+        var plate = 0.5;
+        var gone = 0.0;
+        if (cake > 0.03 && dry > 0.03 && vdist_m < 30.0) {
+            var pc = in.lp.xy;
+            if (tw.x > max(tw.y, tw.z)) { pc = in.lp.zy; } else if (tw.y > tw.z) { pc = in.lp.xz; }
+            let gq = pc * 30.0 + (vec2f(vnoise(pc * 11.0), vnoise(pc * 11.0 + 17.0)) - 0.5) * 1.4;
+            let ci = floor(gq);
+            let cf = fract(gq);
+            var f1 = 9.0;
+            var f2 = 9.0;
+            var id = vec2f(0.0);
+            for (var j = -1; j <= 1; j++) {
+                for (var i = -1; i <= 1; i++) {
+                    let o = vec2f(f32(i), f32(j));
+                    let dd = length(o + hash22(ci + o) - cf);
+                    if (dd < f1) { f2 = f1; f1 = dd; id = ci + o; } else if (dd < f2) { f2 = dd; }
+                }
+            }
+            let lod = 1.0 - smoothstep(12.0, 30.0, vdist_m);
+            crack = (1.0 - smoothstep(0.025, 0.1, f2 - f1)) * dry * lod;
+            plate = hash12(id + 3.3);
+            gone = step(0.6 + 0.34 * cake, plate) * smoothstep(0.3, 0.8, dry) * lod;
+        }
+        let ghost = gone * cake;
+        cake *= 1.0 - gone * 0.9;
+        let m = max(max(cake, spat * 0.92), max(thin * 0.45, ghost * 0.3));
+        let mgrey = vec3f(luma(mtex.rgb));
+        let mud_wet = mix(mgrey, mtex.rgb, 0.85) * vec3f(0.92, 0.89, 0.86);
+        let mud_dry = (mix(mgrey, mtex.rgb, 0.6) * 0.95 + vec3f(0.12, 0.1, 0.075)) * (0.82 + 0.36 * plate);
+        var mud_col = mix(mud_dry, mud_wet, wk);
+        mud_col *= 1.0 - 0.6 * crack * saturate(cake * 2.0);
         albedo = mix(albedo, mud_col, m * 0.97);
-        rough = mix(rough, mix(0.95, 0.3, wk * wk), m);
+        rough = mix(rough, mix(0.96, 0.28, wk * wk), m);
         s.metal *= 1.0 - m;
         s.clearcoat *= 1.0 - m;
         emissive *= 1.0 - m * 0.7;
         if (m > 0.02) {
-            // relief from the mud's own height, finer than any polygon
-            let hgt = mtex.a * 0.022 * max(cake, m * 0.3);
+            // relief from the mud's own height, finer than any polygon; cracks are cut into it
+            let hgt = (mtex.a * 0.012 - crack * 0.006) * max(cake, m * 0.3) + spat * 0.0015;
             let sx = dpdx(in.wp);
             let sy = dpdy(in.wp);
             let r1 = cross(sy, n);
@@ -700,7 +825,7 @@ fn shade_mesh(in: VOut, front: bool, alpha: f32) -> vec4f {
             let grad = sign(det) * (dpdx(hgt) * r1 + dpdy(hgt) * r2);
             n = normalize(abs(det) * n - grad);
             // crevices are darker, and a thick patch shades its own edge
-            s.ao *= mix(1.0, 0.55 + 0.45 * mtex.a, m);
+            s.ao *= mix(1.0, 0.55 + 0.45 * mtex.a, m) * (1.0 - 0.4 * crack * cake);
         }
         // thin dust film everywhere
         let lowf = 1.0 - smoothstep(0.4, 1.9, in.lp.y);

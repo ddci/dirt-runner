@@ -10,6 +10,8 @@ struct VOut {
     @location(3) z: f32,
     @location(4) sun: vec3f,   // direct sun light on the particle colour
     @location(5) lbb: vec3f,   // sun direction in billboard space (right, up, towards camera)
+    @location(6) glint: vec3f, // the sun as a wet skin mirrors it: uncoloured
+    @location(7) skyl: vec3f,  // and the sky
 };
 
 @vertex
@@ -63,6 +65,8 @@ fn vs(@builtin(vertex_index) vi: u32, @location(0) pos_size: vec4f, @location(1)
         o.color = vec4f(color.rgb * (light * params.y + hl), color.a);
         o.sun = vec3f(0.0);
     }
+    o.glint = G.sun_color.rgb * sh + hl * 6.0;
+    o.skyl = amb;
     let l = G.sun_dir.xyz;
     o.lbb = vec3f(dot(l, right), dot(l, normalize(up)), dot(l, to_cam));
     o.params = params;
@@ -82,7 +86,7 @@ fn fs(in: VOut) -> @location(0) vec4f {
         let n0 = vnoise(q * 1.25 + sd) * 0.62 + vnoise(q * 3.4 - sd) * 0.38;
         let body = (1.0 - in.uv.x * in.uv.x) * (1.0 - in.uv.y * in.uv.y * in.uv.y * in.uv.y);
         let m = n0 * (0.42 + 0.58 * body);
-        let th = mix(0.25, 0.56, t);
+        let th = mix(0.4, 0.62, t);
         if (m < th) { discard; }
         let e = 0.07;
         let gx = vnoise((q + vec2f(e, 0.0)) * 1.25 + sd) - vnoise((q - vec2f(e, 0.0)) * 1.25 + sd);
@@ -99,11 +103,32 @@ fn fs(in: VOut) -> @location(0) vec4f {
         let sky = 0.45 + 0.55 * saturate(nb.y * 0.5 + 0.5);
         let body_c = in.color.rgb * sky * (0.95 - 0.45 * thick) * (0.8 + 0.4 * fine);
         let sheen = in.color.rgb * 3.5 * wet * pow(1.0 - saturate(nb.z), 3.0);
-        let c = body_c + sheen + in.sun * (ndl * 1.5 + spec * 3.0);
+        let c = body_c + sheen + in.sun * ndl * 1.5 + in.glint * spec * 0.4;
         let a = in.color.a * smoothstep(0.0, 0.2, thick) * (0.62 + 0.38 * thick);
         return vec4f(c * a, a);
     }
     if (r > 1.0) { discard; }
+    if (in.params.w > 1.05) {
+        // a drop of mud in flight: drawn out along its path, fat at the head and trailing to a point,
+        // dark, with the sun and the sky sliding along its wet skin
+        let yy = in.uv.y;
+        let sd = in.params.z * 61.0;
+        let wob = 1.0 + 0.16 * sin(yy * 5.0 + sd) * (1.0 - yy * yy);
+        let wdt = sqrt(max(1.0 - yy * yy, 0.0)) * mix(0.32, 1.0, smoothstep(-1.0, 0.45, yy)) * wob;
+        let rx = in.uv.x / max(wdt, 1e-3);
+        if (abs(rx) > 1.0) { discard; }
+        let nb = normalize(vec3f(rx, yy * 0.45, sqrt(max(1.0 - rx * rx, 0.0)) + 0.12));
+        let ndl = max(dot(nb, in.lbb), 0.0);
+        let wet = saturate((in.params.w - 1.1) / 0.9);
+        let hv = normalize(in.lbb + vec3f(0.0, 0.0, 1.0));
+        let spec = pow(max(dot(nb, hv), 0.0), 70.0) * (0.25 + 0.75 * wet);
+        // (a second, softer glint: the bright sky overhead on the upper flank of the drop)
+        let skyn = normalize(vec3f(in.lbb.x * 0.3, 0.8, 0.6));
+        let sheen = pow(max(dot(nb, skyn), 0.0), 9.0) * (0.2 + 0.8 * wet);
+        let c = in.color.rgb * (0.5 + 0.4 * nb.y) + in.sun * ndl * 1.3 + in.glint * spec * 0.55 + in.skyl * sheen * 0.28;
+        let a = in.color.a * smoothstep(1.0, 0.7, abs(rx));
+        return vec4f(c * a, a);
+    }
     if (in.params.w > 0.5) {
         // a drop of mud: slightly ragged, rounded body, a wet glint
         let ang = atan2(in.uv.y, in.uv.x);

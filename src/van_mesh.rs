@@ -16,6 +16,8 @@ const YT: f32 = 1.6;
 const ARCH_R: f32 = 0.5;
 const ARCH_Y: f32 = -0.065;
 const AXLE: f32 = 1.15;
+const ROOF: [f32; 3] = [0.5, 0.49, 0.43];
+const GUTTER_Y: f32 = 1.425;
 
 fn rake(x: f32, y: f32) -> f32 {
     saturate((x - 1.2) / 0.95) * 0.22 * smoothstep(0.7, 1.6, y)
@@ -163,7 +165,8 @@ pub fn body() -> (ModelDesc, Mesh) {
             let mut n = (pos[at(j, i + 1)] - pos[at(j, i + nu - 1)]).cross(pos[at(jp, i)] - pos[at(jm, i)]).normalize_or_zero();
             if j == 0 { n = Vec3::NEG_X } else if j == nv - 1 { n = Vec3::X }
             // the floor pan and the sills are black underseal
-            b.col = if p.y < YB + 0.07 { rgb(0.03, 0.03, 0.03) } else { rgb(PAINT[0], PAINT[1], PAINT[2]) };
+            // ... and the roof above the gutter is the pale grey of every works bus
+            b.col = if p.y < YB + 0.07 { rgb(0.03, 0.03, 0.03) } else if p.y > GUTTER_Y { rgb(ROOF[0], ROOF[1], ROOF[2]) } else { rgb(PAINT[0], PAINT[1], PAINT[2]) };
             b.v(p, n, Vec2::new(p.x * 0.7 + p.z * 0.3, p.y * 0.7 + p.z * 0.3));
         }
     }
@@ -296,13 +299,72 @@ pub fn body() -> (ModelDesc, Mesh) {
     let frame: Vec<Vec3> = [(0.265f32, -0.39f32), (0.265, 0.39), (0.585, 0.39), (0.585, -0.39), (0.265, -0.39)].iter().map(|(y, z)| Vec3::new(nose(*y) + 0.004, *y, *z)).collect();
     b.tube(&frame, &|_| 0.011, 6, false);
     for (x, sgn) in [(XF + 0.07, 1.0f32), (XR - 0.07, -1.0)] {
-        chrome(&mut b);
+        b.mat(L_PAINT, M_PAINT, rgb(0.42, 0.42, 0.39), 0.5);
         let rail: Vec<Vec3> = [-0.93f32, -0.88, -0.6, 0.0, 0.6, 0.88, 0.93].iter().map(|z| Vec3::new(x - sgn * if z.abs() > 0.9 { 0.14 } else if z.abs() > 0.8 { 0.03 } else { 0.0 }, 0.02, *z)).collect();
         b.tube(&rail, &|_| 0.055, 12, true);
         for z in [-0.5f32, 0.5] {
             b.cyl(Vec3::new(x, 0.02, z), Vec3::new(x - sgn * 0.2, 0.02, z), 0.03, 0.03, 8, false, false);
         }
     }
+    // ---- what is pressed into and hung on the shell
+    b.detail = 1;
+    for sgn in [-1.0f32, 1.0] {
+        // the rain gutter along the edge of the roof, turned down at both ends
+        b.mat(L_PAINT, M_PAINT, rgb(PAINT[0] * 0.9, PAINT[1] * 0.9, PAINT[2] * 0.9), 0.0);
+        let gut: Vec<Vec3> = (0..=24)
+            .map(|k| {
+                let t = k as f32 / 24.0;
+                let x = lerp(XR + 0.16, XF - 0.42, t);
+                let y = GUTTER_Y - 0.1 * (smoothstep(0.08, 0.0, t) + smoothstep(0.93, 1.0, t));
+                Vec3::new(x - rake(x, y), y, sgn * (side_z(y) + 0.011))
+            })
+            .collect();
+        b.tube(&gut, &|i| if i == 0 || i == 24 { 0.005 } else { 0.015 }, 6, true);
+        // the waist moulding, and the swage low on the flank between the arches
+        let waist: Vec<Vec3> = (0..=20).map(|k| Vec3::new(lerp(XR + 0.2, XF - 0.24, k as f32 / 20.0), 0.62, sgn * (side_z(0.62) + 0.004))).collect();
+        b.tube(&waist, &|i| if i == 0 || i == 20 { 0.004 } else { 0.013 }, 6, true);
+        for (x0, x1) in [(XR + 0.22, -AXLE - 0.56), (-AXLE + 0.56, AXLE - 0.56), (AXLE + 0.56, XF - 0.24)] {
+            b.tube(&[Vec3::new(x0, 0.16, sgn * (side_z(0.16) + 0.003)), Vec3::new((x0 + x1) * 0.5, 0.16, sgn * (side_z(0.16) + 0.003)), Vec3::new(x1, 0.16, sgn * (side_z(0.16) + 0.003))], &|i| if i == 1 { 0.01 } else { 0.003 }, 6, true);
+        }
+        // hinges: two barrels on every door, bolted through
+        b.mat(L_RUST, M_DEFAULT, rgb(0.11, 0.105, 0.1), 0.6);
+        for x in [1.86f32, 0.93, -1.0] {
+            for y in [0.25f32, 0.7] {
+                b.cyl(Vec3::new(x - rake(x, y) + 0.014, y - 0.04, sgn * (side_z(y) + 0.012)), Vec3::new(x - rake(x, y) + 0.014, y + 0.04, sgn * (side_z(y) + 0.012)), 0.012, 0.012, 8, true, true);
+                b.boxx(Vec3::new(x - rake(x, y) - 0.03, y, sgn * (side_z(y) + 0.004)), Vec3::new(0.035, 0.028, 0.005));
+            }
+        }
+        // the engine breathes through louvres behind the front door
+        b.mat(L_WHITE, M_DEFAULT, rgb(0.012, 0.012, 0.012), 0.8);
+        for k in 0..5 {
+            let y = 0.3 + k as f32 * 0.045;
+            b.boxx(Vec3::new(0.46, y, sgn * (side_z(y) + 0.001)), Vec3::new(0.15, 0.011, 0.004));
+        }
+        // mud flaps behind every wheel
+        b.mat(L_RUBBER, M_RUBBER, rgb(0.04, 0.04, 0.04), 0.0);
+        for ax in [AXLE, -AXLE] {
+            b.boxx(Vec3::new(ax - 0.57, -0.2, sgn * 0.75), Vec3::new(0.007, 0.15, 0.17));
+        }
+        // tow eyes under the front bumper
+        b.mat(L_PAINT, M_PAINT, rgb(0.42, 0.045, 0.03), 0.5);
+        let ring: Vec<Vec3> = (0..=10).map(|k| {
+            let a = k as f32 / 10.0 * std::f32::consts::TAU;
+            Vec3::new(XF + 0.07 + a.cos() * 0.045, -0.085 + a.sin() * 0.045, sgn * 0.5)
+        }).collect();
+        b.tube(&ring, &|_| 0.013, 6, false);
+    }
+    // the fuel filler on the left flank, its cap on a chain; a vent hatch in the roof; an aerial
+    b.mat(L_WHITE, M_DEFAULT, rgb(0.015, 0.015, 0.015), 0.6);
+    b.cyl(Vec3::new(-0.55, 0.42, -(side_z(0.42) - 0.01)), Vec3::new(-0.55, 0.42, -(side_z(0.42) + 0.004)), 0.06, 0.06, 16, false, true);
+    b.mat(L_WHITE, M_METAL, rgb(0.6, 0.6, 0.58), 0.3);
+    b.cyl(Vec3::new(-0.55, 0.42, -(side_z(0.42) + 0.004)), Vec3::new(-0.55, 0.42, -(side_z(0.42) + 0.03)), 0.04, 0.036, 12, false, true);
+    b.mat(L_PAINT, M_PAINT, rgb(ROOF[0], ROOF[1], ROOF[2]), 0.0);
+    b.rbox(Vec3::new(-0.5, YT + 0.012, 0.0), Vec3::new(0.3, 0.02, 0.26), 0.018);
+    b.mat(L_WHITE, M_METAL, rgb(0.5, 0.5, 0.5), 0.3);
+    b.cyl(Vec3::new(1.5, 1.52, 0.8), Vec3::new(1.42, 2.25, 0.82), 0.004, 0.002, 4, false, true);
+    b.detail = 2;
+    // the maker's name in bright letters under the screen
+    b.decal(decal::BADGE_VAN, Vec3::new(nose(0.685) + 0.004, 0.685, 0.0), Vec3::new(0.0, 0.0, -0.2), Vec3::new(0.0, 0.032, 0.0), 0.3);
     // number plates on the bumpers
     b.decal(decal::PLATE_VAN, Vec3::new(XF + 0.129, 0.03, 0.0), Vec3::new(0.0, 0.0, -0.18), Vec3::new(0.0, 0.06, 0.0), 0.45);
     b.decal(decal::PLATE_VAN, Vec3::new(XR - 0.129, 0.03, -0.32), Vec3::new(0.0, 0.0, 0.18), Vec3::new(0.0, 0.06, 0.0), 0.45);
@@ -345,6 +407,59 @@ pub fn body() -> (ModelDesc, Mesh) {
         b.with(Mat4::from_translation(c) * Mat4::from_rotation_z(std::f32::consts::FRAC_PI_2), |b| b.lathe(&[(r, 0.0), (r + 0.008, 0.004), (r + 0.006, 0.01), (r, 0.008)], 24, false));
         b.mat(L_WHITE, M_DEFAULT, rgb(0.015, 0.015, 0.015), 0.4);
         b.cyl(c, c - Vec3::X * 0.004, r, r, 24, false, true);
+    }
+    {
+        let fx = 1.688;
+        // dial rings and needles on the three instruments
+        for (z, r, a) in [(-0.52f32, 0.06f32, 0.7f32), (-0.34, 0.06, -0.5), (-0.2, 0.03, 0.2)] {
+            b.mat(L_WHITE, M_DEFAULT, rgb(0.72, 0.7, 0.6), 0.5);
+            b.with(Mat4::from_translation(Vec3::new(fx - 0.0045, 0.64, z)) * Mat4::from_rotation_z(std::f32::consts::FRAC_PI_2), |b| b.lathe(&[(r * 0.7, 0.0), (r * 0.84, 0.0)], 24, true));
+            b.mat(L_WHITE, M_DEFAULT, rgb(0.8, 0.2, 0.05), 0.4);
+            b.with(Mat4::from_translation(Vec3::new(fx - 0.006, 0.64, z)) * Mat4::from_rotation_x(a), |b| b.boxx(Vec3::new(0.0, r * 0.35, 0.0), Vec3::new(0.001, r * 0.42, 0.0025)));
+        }
+        // a row of toggles with their tell-tales above, the choke and the hand throttle below
+        for k in 0..5 {
+            let z = -0.06 + k as f32 * 0.062;
+            b.mat(L_WHITE, M_METAL, rgb(0.8, 0.8, 0.8), 0.25);
+            b.cyl(Vec3::new(fx, 0.6, z), Vec3::new(fx - 0.004, 0.6, z), 0.011, 0.011, 8, false, true);
+            b.cyl(Vec3::new(fx - 0.004, 0.6, z), Vec3::new(fx - 0.03, 0.6 + if k % 2 == 0 { 0.012 } else { -0.012 }, z), 0.0045, 0.006, 6, false, true);
+            if k < 3 {
+                b.mat(L_WHITE, M_DEFAULT, [rgb(0.6, 0.05, 0.03), rgb(0.06, 0.4, 0.1), rgb(0.08, 0.16, 0.55)][k], 0.2);
+                b.cyl(Vec3::new(fx, 0.675, z), Vec3::new(fx - 0.007, 0.675, z), 0.011, 0.009, 10, false, true);
+            }
+        }
+        b.mat(L_WHITE, M_DEFAULT, rgb(0.02, 0.02, 0.02), 0.4);
+        for z in [0.0f32, 0.09] {
+            b.cyl(Vec3::new(fx, 0.545, z), Vec3::new(fx - 0.03, 0.545, z), 0.005, 0.005, 6, false, false);
+            b.cyl(Vec3::new(fx - 0.03, 0.545, z), Vec3::new(fx - 0.045, 0.545, z), 0.016, 0.016, 10, true, true);
+        }
+        // glove box with its knob, a grab rail for the passenger, the works plate
+        b.mat(L_PAINT, M_DEFAULT, rgb(PAINT[0] * 0.62, PAINT[1] * 0.62, PAINT[2] * 0.62), 0.5);
+        b.boxx(Vec3::new(fx, 0.61, 0.52), Vec3::new(0.005, 0.065, 0.2));
+        b.mat(L_WHITE, M_METAL, rgb(0.8, 0.8, 0.8), 0.2);
+        b.cyl(Vec3::new(fx - 0.004, 0.655, 0.52), Vec3::new(fx - 0.02, 0.655, 0.52), 0.01, 0.012, 8, false, true);
+        b.mat(L_RUST, M_DEFAULT, rgb(0.07, 0.07, 0.07), 0.5);
+        b.tube(&[Vec3::new(fx, 0.71, 0.3), Vec3::new(fx - 0.05, 0.725, 0.33), Vec3::new(fx - 0.05, 0.725, 0.71), Vec3::new(fx, 0.71, 0.74)], &|_| 0.009, 6, false);
+        b.decal(decal::DATA_PLATE, Vec3::new(fx - 0.001, 0.555, 0.26), Vec3::new(0.0, 0.0, 0.055), Vec3::new(0.0, 0.028, 0.0), 0.35);
+        // levers on the engine cover: gears, and the two for the transfer box
+        for (p0, p1, kr, kc) in [(Vec3::new(1.27, 0.6, 0.0), Vec3::new(1.2, 0.9, -0.1), 0.026f32, rgb(0.02, 0.02, 0.02)), (Vec3::new(1.02, 0.6, 0.08), Vec3::new(0.99, 0.78, 0.1), 0.02, rgb(0.5, 0.04, 0.03)), (Vec3::new(1.02, 0.6, 0.16), Vec3::new(1.0, 0.76, 0.19), 0.02, rgb(0.02, 0.02, 0.02))] {
+            b.mat(L_WHITE, M_METAL, rgb(0.6, 0.6, 0.6), 0.3);
+            b.cyl(p0, p1, 0.008, 0.007, 6, false, false);
+            b.mat(L_WHITE, M_DEFAULT, kc, 0.35);
+            b.ellipsoid(p1, Vec3::splat(kr), 8, 6, |_| 0.0);
+            b.mat(L_RUBBER, M_RUBBER, rgb(0.03, 0.03, 0.03), 0.0);
+            b.cyl(p0, p0.lerp(p1, 0.22), 0.03, 0.012, 8, false, false);
+        }
+        // the mirror on its stalk, two visors folded up against the roof
+        b.mat(L_WHITE, M_DEFAULT, rgb(0.03, 0.03, 0.03), 0.5);
+        b.rbox(Vec3::new(1.86, 1.3, 0.0), Vec3::new(0.012, 0.035, 0.11), 0.01);
+        b.cyl(Vec3::new(1.87, 1.33, 0.0), Vec3::new(1.93, 1.4, 0.0), 0.006, 0.006, 5, false, false);
+        b.mat(L_WHITE, M_METAL, rgb(0.97, 0.98, 0.99), 0.02);
+        b.boxx(Vec3::new(1.8465, 1.3, 0.0), Vec3::new(0.001, 0.03, 0.1));
+        b.mat(L_LEATHER, M_DEFAULT, rgb(0.1, 0.095, 0.085), 0.0);
+        for z in [-0.42f32, 0.42] {
+            b.with(Mat4::from_translation(Vec3::new(1.84, 1.42, z)) * Mat4::from_rotation_z(-0.5), |b| b.rbox(Vec3::ZERO, Vec3::new(0.075, 0.009, 0.25), 0.008));
+        }
     }
     b.mat(L_RUST, M_DEFAULT, rgb(0.08, 0.08, 0.08), 0.6);
     b.cyl(STEER_HUB + Vec3::new(0.03, -0.03, 0.0), Vec3::new(1.85, 0.1, -0.42), 0.02, 0.02, 10, false, false);

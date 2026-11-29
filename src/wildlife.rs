@@ -250,23 +250,86 @@ pub fn mushroom(v: usize) -> ModelDesc {
     op(b)
 }
 
-/// An anthill: a mound of needles and twigs against the foot of a tree.
+/// An anthill: a heap of needles and twigs against the foot of a tree. No two sides alike: the outline
+/// wanders, one flank has slumped into an apron, the top sits off centre, the surface is lumpy with
+/// twigs lying on it, and grass grows into its foot.
 pub fn anthill() -> ModelDesc {
     let mut b = MeshBuilder::new();
-    b.mat(L_FOREST, M_DEFAULT, rgb(0.62, 0.5, 0.36), 0.95);
-    b.uv_scale = 1.6;
-    let prof: Vec<(f32, f32)> = (0..=14).map(|i| {
-        let t = i as f32 / 14.0;
-        (0.62 * (1.0 - t).powf(0.7) + 0.0, -0.08 + 0.72 * t.powf(1.25))
-    }).collect();
+    let mut rng = Rng::new(7741);
+    b.mat(L_FOREST, M_DEFAULT, rgb(0.5, 0.43, 0.33), 0.95);
+    b.uv_scale = 1.0;
+    let tau = std::f32::consts::TAU;
+    // how far the heap reaches in each direction, and how high it stands at a point
+    let reach = |a: f32| 0.6 * (1.0 + 0.2 * (a + 0.7).sin() + 0.13 * (2.0 * a + 2.1).sin() + 0.07 * (3.0 * a + 0.4).sin() + 0.04 * (5.0 * a + 1.9).sin());
+    let height = move |x: f32, z: f32| -> f32 {
+        // the top is off centre, away from the slumped side
+        let (cx, cz) = (x + 0.07, z - 0.05);
+        let a = cz.atan2(cx);
+        let t = (cx * cx + cz * cz).sqrt() / reach(a);
+        let p = Vec3::new(x, 0.0, z);
+        let lump = fbm3(p * 4.5, 3, 77) * 0.07 + fbm3(p * 17.0, 2, 78) * 0.022;
+        if t >= 1.0 {
+            // the foot runs out into the ground, then under it
+            return -0.14 * smoothstep(1.0, 1.3, t) + lump * (1.0 - smoothstep(1.0, 1.2, t));
+        }
+        // steeper on one flank, a long apron on the other
+        let slump = 0.5 + 0.5 * (a - 2.2).cos();
+        let prof = (1.0 - t.powf(lerp(1.9, 1.15, slump))).powf(lerp(0.85, 1.35, slump));
+        0.62 * (1.0 - 0.22 * slump) * prof + lump * (0.35 + 0.65 * prof.min(1.0))
+    };
     let first = b.mesh.verts.len();
-    b.lathe(&prof, 40, false);
+    b.grid(44, 44, true, |u, v| {
+        let (x, z) = ((u - 0.5) * 1.9, (v - 0.5) * 1.9);
+        Vec3::new(x, height(x, z), z)
+    }, |u, v| Vec2::new(u * 2.6, v * 2.6));
     for v in &mut b.mesh.verts[first..] {
+        // paler and drier on top, dark and damp in the hollows and at the foot
         let p = Vec3::from(v.pos);
-        let k = 1.0 + fbm3(p * 6.0, 3, 77) * 0.12 + fbm3(p * 23.0, 2, 78) * 0.03;
-        v.pos = [p.x * k, p.y, p.z * k];
+        let k = (0.62 + 0.5 * saturate(p.y / 0.5) + fbm3(p * 9.0, 2, 79) * 0.5).clamp(0.5, 1.25);
+        for c in 0..3 {
+            v.color[c] = (v.color[c] as f32 * k).min(255.0) as u8;
+        }
     }
-    op(b)
+    // twigs and bits of bark lying on the heap, each its own way
+    for i in 0..70 {
+        let (x, z) = (rng.sf() * 0.62, rng.sf() * 0.62);
+        let y = height(x, z);
+        if y < 0.02 {
+            continue;
+        }
+        let e = 0.03;
+        let n = Vec3::new(height(x - e, z) - height(x + e, z), 2.0 * e, height(x, z - e) - height(x, z + e)).normalize();
+        let a = rng.range(0.0, tau);
+        let dir = (Vec3::new(a.cos(), 0.0, a.sin()) - n * n.dot(Vec3::new(a.cos(), 0.0, a.sin()))).normalize_or_zero();
+        let (len, rad) = (rng.range(0.07, 0.22), rng.range(0.004, 0.011));
+        let c = Vec3::new(x, y, z) + n * rad * 0.6;
+        let g = rng.range(0.55, 1.0);
+        b.mat(if i % 3 == 0 { L_BARK_BIRCH } else { L_BARK_PINE }, M_DEFAULT, rgb(0.5 * g, 0.4 * g, 0.3 * g), 0.9);
+        b.cyl(c - dir * len * 0.5 + n * rng.range(-0.004, 0.012), c + dir * len * 0.5 + n * rng.range(-0.004, 0.02), rad, rad * 0.6, 4, true, true);
+    }
+    // grass and a fern frond or two growing into the foot
+    let mut cut = MeshBuilder::new();
+    for i in 0..22 {
+        let a = i as f32 / 22.0 * tau + rng.sf() * 0.2;
+        let d = reach(a) * rng.range(0.82, 1.08);
+        let (x, z) = (a.cos() * d - 0.07, a.sin() * d + 0.05);
+        let y = height(x, z).max(-0.03) - 0.02;
+        let (w, h) = (rng.range(0.16, 0.3), rng.range(0.16, 0.38));
+        let g = rng.range(0.7, 1.05);
+        // (dull, and darker than the meadow: this grass stands in the shade of the forest)
+        cut.mat(L_GRASS_CARD, M_FOLIAGE, [(0.4 * g * 255.0) as u8, (0.47 * g * 255.0) as u8, (0.33 * g * 255.0) as u8, 150], 0.8);
+        let fern = i % 5 == 2;
+        let (uv0, uv1) = if fern { (Vec2::new(0.004, 0.504), Vec2::new(0.496, 0.996)) } else { (Vec2::new(0.004, 0.004), Vec2::new(0.496, 0.496)) };
+        let yaw = rng.range(0.0, tau);
+        for k in 0..2 {
+            let t = yaw + k as f32 * 1.571;
+            let side = Vec3::new(t.cos(), 0.0, t.sin()) * w * if fern { 1.4 } else { 1.0 };
+            let lean = Vec3::new(a.cos(), 0.0, a.sin()) * h * 0.25;
+            let o = Vec3::new(x, y, z);
+            cut.card(o - side, o + side, o + side + Vec3::Y * h + lean, o - side + Vec3::Y * h + lean, Vec3::new(a.cos() * 0.3, 0.95, a.sin() * 0.3).normalize(), uv0, uv1);
+        }
+    }
+    ModelDesc { opaque: b.finish(), cutout: cut.finish() }
 }
 
 impl WildModels {

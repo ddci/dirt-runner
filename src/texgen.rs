@@ -61,7 +61,10 @@ pub const L_RUSTPAINT: u8 = 52;
 pub const L_DEBRIS: u8 = 53;
 /// lettering: tyre markings, number plates, stencils, data plates (see `decals`)
 pub const L_DECALS: u8 = 54;
-pub const L_BUILTIN: usize = 55;
+/// more ground plants, 4 x 4 to a sheet (tools/make_ground_cover.py): meadow and verge; water's edge, wood and waste ground
+pub const L_GROUND_A: u8 = 55;
+pub const L_GROUND_B: u8 = 56;
+pub const L_BUILTIN: usize = 57;
 pub const L_COUNT: usize = L_BUILTIN + crate::scan_gen::MATS.len();
 
 pub struct Materials {
@@ -358,6 +361,8 @@ pub mod decal {
     pub const OWNER: [f32; 4] = [0.0, 0.5, 0.625, 0.5625];
     pub const DATA_PLATE: [f32; 4] = [0.75, 0.5, 1.0, 0.625];
     pub const SPEED_DISC: [f32; 4] = [0.75, 0.125, 0.875, 0.25];
+    pub const BADGE_VAN: [f32; 4] = [0.75, 0.375, 1.0, 0.4375];
+    pub const DOOR_LEGEND: [f32; 4] = [0.0, 0.5625, 0.75, 0.625];
     /// house numbers: eight plates in a row
     pub fn house(k: usize) -> [f32; 4] {
         let x = (k % 8) as f32 * 0.125;
@@ -407,7 +412,18 @@ fn decals(t: &mut Tex) {
                     }
                 }
                 let aa = 0.7 / scale;
-                let cov = 1.0 - smoothstep(weight - aa, weight + aa, d);
+                let mut cov = 1.0 - smoothstep(weight - aa, weight + aa, d);
+                let mut ink = ink;
+                if t.a[y * n + x] < 0.5 && (stencil || weight > 0.5) {
+                    // sprayed or brushed straight on to boards, years ago: the edge is ragged where the card
+                    // lifted, the paint has flaked off in patches and gone thin and grey where it is left
+                    let vn = |fx: f32, fy: f32, seed: u32| gnoise2(x as f32 * fx, y as f32 * fy, seed, 0) * 0.5 + 0.5;
+                    let rag = vn(0.21, 0.21, 71) - 0.5;
+                    let flake = vn(0.045, 0.06, 72) * 0.6 + vn(0.13, 0.2, 73) * 0.4;
+                    cov = 1.0 - smoothstep(weight - aa, weight + aa, d + rag * 0.32 + smoothstep(0.585, 0.7, flake) * 2.0);
+                    let thin = 0.6 + 0.4 * vn(0.03, 0.08, 74);
+                    ink = [ink[0] * thin, ink[1] * thin, ink[2] * thin * 0.97];
+                }
                 if cov > 0.0 {
                     let i = y * n + x;
                     let k = cov;
@@ -460,6 +476,9 @@ fn decals(t: &mut Tex) {
     // the number again, by hand, large on the tailboard
     text(t, decal::TAIL_NUMBER, "47-19 KPA", white, 0.5, 0.55, false);
     text(t, decal::OWNER, "LESPROMHOZ No 2", white, 0.5, 0.45, true);
+    // on the cab doors: whose it is and where it sleeps; on the van's nose the maker's name in cast letters
+    text(t, decal::DOOR_LEGEND, "AVTOKOLONNA 3   GAR. No 14", white, 0.5, 0.45, true);
+    text(t, decal::BADGE_VAN, "BURAN", [0.74, 0.75, 0.76], 0.9, 0.5, false);
     // ---- the maker's plate: stamped aluminium
     {
         let r = decal::DATA_PLATE;
@@ -1374,6 +1393,8 @@ fn foliage_source(id: u8) -> Option<&'static [u8]> {
         L_GRASS_CARD => fol!("grass_card"),
         L_GRASS_CARD2 => fol!("grass_card2"),
         L_GRASS_CARD3 => fol!("grass_card3"),
+        L_GROUND_A => fol!("ground_a"),
+        L_GROUND_B => fol!("ground_b"),
         _ => None,
     }
 }
@@ -1384,7 +1405,7 @@ fn foliage_layer(id: u8, res: usize, png: &[u8]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>)
     let to_lin = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
     // keep the settings (bump strength and so on) of the drawn card this replaces
     let proto = gen_layer(match id {
-        L_GRASS_CARD2 | L_GRASS_CARD3 => L_GRASS_CARD,
+        L_GRASS_CARD2 | L_GRASS_CARD3 | L_GROUND_A | L_GROUND_B => L_GRASS_CARD,
         L_BIRCH_FAR => L_BIRCH,
         L_PINE_FAR => L_PINE,
         _ => id,
@@ -1431,7 +1452,7 @@ fn foliage_layer(id: u8, res: usize, png: &[u8]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>)
     }
     // ground plants keep the brightness of the drawn cards they replaced (the grass tints were chosen
     // against those); tree leaves and needles are used exactly as photographed
-    let tree = !matches!(id, L_GRASS_CARD | L_GRASS_CARD2 | L_GRASS_CARD3);
+    let tree = !matches!(id, L_GRASS_CARD | L_GRASS_CARD2 | L_GRASS_CARD3 | L_GROUND_A | L_GROUND_B);
     let mut gain = [1.0f32; 3];
     for ch in 0..3 {
         gain[ch] = (target[ch] / tw.max(1e-4)) / (mean[ch] / mw.max(1e-4)).max(1e-4);

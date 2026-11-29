@@ -365,6 +365,218 @@ fn swing(lod: usize) -> ModelDesc {
     desc(b)
 }
 
+// ------------------------------------------------------------------------------------------------ cloth
+/// A piece of cloth with real thickness and a hem. `f(u, v)` is its middle surface, `uv` its size in
+/// metres, and `aux(u, v)` gives a shade (1 = the colour set, less in the valleys of the folds) and
+/// how much the wind takes it there (0..255: nothing where it is held, most at its free edge).
+pub(crate) fn cloth(b: &mut MeshBuilder, nu: usize, nv: usize, thick: f32, uv: Vec2, f: &dyn Fn(f32, f32) -> Vec3, aux: &dyn Fn(f32, f32) -> (f32, f32)) {
+    let base = b.col;
+    let e = 4e-3;
+    let w = nu as u32 + 1;
+    let n1 = w * (nv as u32 + 1);
+    let start = b.mesh.verts.len() as u32;
+    let mut rim: Vec<(Vec3, Vec3, Vec3, Vec3, Vec2)> = Vec::with_capacity(n1 as usize);
+    for side in [1.0f32, -1.0] {
+        for j in 0..=nv {
+            for i in 0..=nu {
+                let (u, v) = (i as f32 / nu as f32, j as f32 / nv as f32);
+                let p = f(u, v);
+                let du = f((u + e).min(1.0), v) - f((u - e).max(0.0), v);
+                let dv = f(u, (v + e).min(1.0)) - f(u, (v - e).max(0.0));
+                let n = dv.cross(du).normalize_or_zero();
+                let (tone, wind) = aux(u, v);
+                b.col = [(base[0] as f32 * tone).min(255.0) as u8, (base[1] as f32 * tone).min(255.0) as u8, (base[2] as f32 * tone).min(255.0) as u8, base[3]];
+                b.wind = wind.clamp(0.0, 255.0) as u8;
+                let t = Vec2::new(u * uv.x, v * uv.y);
+                b.v(p + n * side * thick * 0.5, n * side, t);
+                if side > 0.0 {
+                    rim.push((p, n * thick * 0.5, du.normalize_or_zero(), dv.normalize_or_zero(), t));
+                }
+            }
+        }
+    }
+    for j in 0..nv as u32 {
+        for i in 0..nu as u32 {
+            let a = start + j * w + i;
+            b.quad_idx(a, a + w, a + w + 1, a + 1);
+            let a = a + n1;
+            b.quad_idx(a, a + 1, a + w + 1, a + w);
+        }
+    }
+    // the hem: the thickness of the stuff, seen at every edge
+    let mut edge = |b: &mut MeshBuilder, ids: &[usize], out: &dyn Fn(usize) -> Vec3| {
+        let s = b.mesh.verts.len() as u32;
+        for &k in ids {
+            let (p, h, _, _, t) = rim[k];
+            let (u, v) = (k as u32 % w, k as u32 / w);
+            let (tone, wind) = aux(u as f32 / nu as f32, v as f32 / nv as f32);
+            b.col = [(base[0] as f32 * tone * 0.85) as u8, (base[1] as f32 * tone * 0.85) as u8, (base[2] as f32 * tone * 0.85) as u8, base[3]];
+            b.wind = wind.clamp(0.0, 255.0) as u8;
+            let n = out(k);
+            b.v(p + h, n, t);
+            b.v(p - h, n, t);
+        }
+        for k in 0..ids.len() as u32 - 1 {
+            let a = s + k * 2;
+            b.quad_idx(a, a + 1, a + 3, a + 2);
+        }
+    };
+    let col_of = |i: usize| -> Vec<usize> { (0..=nv).map(|j| j * (nu + 1) + i).collect() };
+    let row_of = |j: usize| -> Vec<usize> { (0..=nu).map(|i| j * (nu + 1) + i).collect() };
+    edge(b, &col_of(0), &|k| -rim[k].2);
+    edge(b, &col_of(nu), &|k| rim[k].2);
+    edge(b, &row_of(0), &|k| -rim[k].3);
+    edge(b, &row_of(nv), &|k| rim[k].3);
+    b.col = base;
+    b.wind = 0;
+}
+
+/// Cloth folded over a line (or over the shoulders of a shirt): `o` is the middle of the fold, `ax` runs
+/// along it (its length is the width of the piece), `hang` is the way the cloth falls (a unit vector), and the two
+/// halves hang `lb` behind and `lf` in front. `puff` parts the halves, `amp` is the depth of the folds, `sag` lets
+/// the fold itself hang between two pegs. The wind takes it by how far below `line_y` a point is (of `reach`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn folded(b: &mut MeshBuilder, o: Vec3, ax: Vec3, hang: Vec3, lb: f32, lf: f32, puff: f32, amp: f32, sag: f32, thick: f32, stripe: f32, seed: u32, wind: f32, line_y: f32, reach: f32, fine: usize) {
+    let w = ax.length();
+    let r = |k: i32| h01(hash2i(seed as i32, k, 4411));
+    let ph = [r(1) * TAU, r(2) * TAU, r(3) * TAU, r(4) * TAU, r(5) * TAU, r(6) * TAU];
+    let nf = (w / (0.2 + 0.1 * r(7))).max(1.2);
+    let zdir = ax.cross(hang).normalize_or_zero();
+    let zdir = if zdir.z < 0.0 { -zdir } else { zdir };
+    let fold = move |u: f32, s: f32| -> f32 {
+        let k = if s > 0.0 { 0 } else { 3 };
+        (u * nf * TAU + ph[k]).sin() * 0.55 + (u * nf * 2.3 * TAU + ph[k + 1]).sin() * 0.25 + (u * PI + ph[k + 2]).sin() * 0.35
+    };
+    let (lb, lf) = (lb.max(0.02), lf.max(0.02));
+    // v: 0 the hem behind, 1/2 the fold, 1 the hem in front
+    let t_of = move |v: f32| if v < 0.5 { -lb * (1.0 - 2.0 * v) } else { lf * (2.0 * v - 1.0) };
+    let surf = move |u: f32, v: f32| -> Vec3 {
+        let t = t_of(v);
+        let d = t.abs();
+        let len = if t < 0.0 { lb } else { lf };
+        let dn = d / len;
+        let sg = (t / 0.03).clamp(-1.0, 1.0);
+        let grow = smoothstep(0.0, 0.3, d);
+        // the folds gather the cloth: it is narrower at the hem than on the line, and the hem is never level
+        let x = (u - 0.5) * (1.0 - 0.07 * dn * (amp / 0.04).min(1.5));
+        let droop = sag * 4.0 * u * (1.0 - u) * (1.0 - 0.6 * dn);
+        let hemw = ((u * nf * TAU + ph[2]).sin() * 0.012 + (u * 5.0 + ph[5]).sin() * 0.015) * dn * (amp / 0.04).min(1.0);
+        o + ax * x + hang * (d - 0.008 * (1.0 - (t / 0.03).clamp(-1.0, 1.0).powi(2)) + droop + hemw) + zdir * (sg * (0.007 + puff * (dn * PI).sin().max(0.0).powf(0.6) * (0.4 + 0.6 * (u * PI).sin())) + fold(u, t) * amp * grow * (0.45 + 0.55 * dn))
+    };
+    let aux = move |u: f32, v: f32| -> (f32, f32) {
+        let t = t_of(v);
+        let p = surf(u, v);
+        let depth = fold(u, t) * if t < 0.0 { 1.0 } else { -1.0 };
+        let below = saturate((line_y - p.y) / reach.max(0.05));
+        let dn = t.abs() / if t < 0.0 { lb } else { lf };
+        let band = 1.0 - stripe * (1.0 - (dn - 0.8).abs() / 0.11).max(0.0);
+        ((1.0 - 0.13 * smoothstep(0.0, 0.3, t.abs()) * (0.5 + 0.5 * depth).clamp(0.0, 1.0)) * band, below.powf(1.4) * wind)
+    };
+    let (nu, nv) = match fine {
+        0 => ((((w / 0.055).ceil() as usize).clamp(4, 22)), 2 * (((lf.max(lb) / 0.12).ceil() as usize).clamp(2, 8))),
+        1 => ((((w / 0.11).ceil() as usize).clamp(3, 9)), 2 * (((lf.max(lb) / 0.25).ceil() as usize).clamp(2, 4))),
+        _ => (2, 2),
+    };
+    cloth(b, nu, nv, thick, Vec2::new(w, lb + lf), &surf, &aux);
+}
+
+/// One thing pegged to a washing line that runs along x at height `y` through z = 0: `x` is its left edge,
+/// `w` its width on the line and `drop` how far it hangs. Kinds: 0 a sheet thrown over the line, 1 a towel
+/// with a stripe, 2 a shirt by its shoulders, 3 trousers by the waist, 4 a pillowcase by two corners.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn washing(b: &mut MeshBuilder, kind: u32, x: f32, y: f32, w: f32, drop: f32, col: [f32; 3], seed: u32, wind: f32, fine: usize) {
+    let r = |k: i32| h01(hash2i(seed as i32, k, 977));
+    b.mat(L_CANVAS, M_DEFAULT, rgb(col[0], col[1], col[2]), 0.0);
+    b.uv_scale = 1.5;
+    b.uv_off = Vec2::new(r(1) * 3.0, r(2) * 3.0);
+    let c = Vec3::new(x + w * 0.5, y, 0.0);
+    let mut pegs: Vec<f32> = vec![x + w * 0.1, x + w * 0.9];
+    match kind {
+        0 => {
+            folded(b, c, Vec3::X * w, -Vec3::Y, drop * (0.5 + 0.45 * r(3)), drop, 0.012, 0.045, 0.0, 0.004, 0.0, seed, wind, y, drop, fine);
+            if w > 0.8 {
+                pegs.push(x + w * 0.5);
+            }
+        }
+        1 => {
+            folded(b, c, Vec3::X * w, -Vec3::Y, drop * (0.75 + 0.2 * r(3)), drop, 0.01, 0.02, 0.0, 0.009, 0.5, seed, wind, y, drop, fine);
+        }
+        2 => {
+            // a shirt: the body hangs from the shoulder seam, a sleeve falls from either end of it
+            let bw = w * 0.6;
+            folded(b, c, Vec3::X * bw, -Vec3::Y, drop, drop * 0.97, 0.03, 0.022, 0.0, 0.004, 0.0, seed, wind, y, drop, fine);
+            for s in [-1.0f32, 1.0] {
+                let a = 0.95 + 0.4 * r(if s < 0.0 { 5 } else { 6 });
+                let dir = Vec3::new(s * a.cos(), -a.sin(), 0.0);
+                let sl = drop * (0.5 + 0.2 * r(7));
+                let sh = c + Vec3::X * s * (bw * 0.5 - 0.02) - Vec3::Y * 0.01;
+                folded(b, sh + dir * sl * 0.5 + Vec3::Z * s * 0.004, dir * sl, Vec3::new(-s * a.sin(), -a.cos(), 0.0), 0.13, 0.13, 0.018, 0.006, 0.0, 0.004, 0.0, seed + 7, wind, y, drop, (fine + 1).min(2));
+            }
+            // the collar: a doubled band standing a little proud
+            if fine == 0 {
+                b.col = rgb(col[0] * 0.86, col[1] * 0.86, col[2] * 0.86);
+                folded(b, c + Vec3::Y * 0.004, Vec3::X * 0.17, -Vec3::Y, 0.05, 0.06, 0.012, 0.002, 0.0, 0.006, 0.0, seed + 9, 0.0, y, drop, 1);
+            }
+            pegs = vec![x + w * 0.5 - bw * 0.42, x + w * 0.5 + bw * 0.42];
+        }
+        3 => {
+            // trousers: the seat, and a leg from either side of it, each folded at its outer seam
+            let hip = drop * 0.3;
+            folded(b, c, Vec3::X * w, -Vec3::Y, hip, hip, 0.03, 0.01, 0.0, 0.005, 0.0, seed, wind, y, drop, fine);
+            for s in [-1.0f32, 1.0] {
+                let lean = s * 0.05 * (r(8) - 0.3);
+                let down = Vec3::new(lean, -1.0, 0.0).normalize();
+                let ll = drop - hip + 0.03;
+                let top = c + Vec3::X * s * (w * 0.5 - 0.004) - Vec3::Y * (hip - 0.03);
+                folded(b, top + down * ll * 0.5, down * ll, Vec3::new(-s, 0.0, 0.0), w * 0.47, w * 0.47, 0.022, 0.008, 0.0, 0.005, 0.0, seed + 3, wind, y, drop, (fine + 1).min(2));
+            }
+        }
+        _ => folded(b, c, Vec3::X * w, -Vec3::Y, drop, drop, 0.025, 0.012, 0.03 + 0.03 * r(3), 0.004, 0.0, seed, wind, y, drop, fine),
+    }
+    b.uv_off = Vec2::ZERO;
+    if fine == 0 {
+        // pegs: wooden ones, and now and then a plastic one
+        for (k, px) in pegs.iter().enumerate() {
+            let hue = r(20 + k as i32);
+            let pc = if hue < 0.55 { [0.62, 0.5, 0.34] } else if hue < 0.7 { [0.7, 0.16, 0.12] } else if hue < 0.85 { [0.2, 0.34, 0.6] } else { [0.75, 0.66, 0.2] };
+            b.mat(L_WHITE, M_DEFAULT, rgb(pc[0], pc[1], pc[2]), 0.6);
+            b.with(translate(*px, y - 0.012, 0.0) * Mat4::from_rotation_z((r(30 + k as i32) - 0.5) * 0.5), |b| {
+                b.boxx(Vec3::new(0.0, 0.0, 0.013), Vec3::new(0.006, 0.036, 0.004));
+                b.boxx(Vec3::new(0.0, 0.0, -0.013), Vec3::new(0.006, 0.036, 0.004));
+                b.boxx(Vec3::new(0.0, 0.016, 0.0), Vec3::new(0.0065, 0.006, 0.014));
+            });
+        }
+    }
+}
+
+/// A row of washing along a sagging line from x0 to x1 (`y_at` gives the height of the line): sheets, shirts,
+/// towels, each hung its own way. Returns nothing; the line itself is the caller's.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn washing_row(b: &mut MeshBuilder, x0: f32, x1: f32, y_at: &dyn Fn(f32) -> f32, z: f32, max_drop: f32, seed: u32, wind: f32, fine: usize) {
+    let mut rng = Rng::new(seed as u64 * 31 + 5);
+    let cols = [[0.86, 0.86, 0.83], [0.3, 0.42, 0.62], [0.62, 0.2, 0.16], [0.84, 0.8, 0.64], [0.36, 0.5, 0.38], [0.9, 0.9, 0.88], [0.78, 0.6, 0.66], [0.25, 0.27, 0.34], [0.8, 0.72, 0.4]];
+    let mut x = x0 + rng.f() * 0.25;
+    let mut k = 0u32;
+    loop {
+        let kind = [0u32, 2, 1, 3, 4, 2, 0, 1][(rng.int(8)) as usize];
+        let (w, drop) = match kind {
+            0 => (rng.range(0.75, 1.25), rng.range(0.75, 1.1)),
+            1 => (rng.range(0.32, 0.45), rng.range(0.45, 0.65)),
+            2 => (rng.range(0.7, 0.8), rng.range(0.6, 0.72)),
+            3 => (rng.range(0.36, 0.42), rng.range(0.85, 1.0)),
+            _ => (rng.range(0.45, 0.6), rng.range(0.4, 0.55)),
+        };
+        if x + w > x1 {
+            break;
+        }
+        let c = if kind == 0 && rng.chance(0.6) { cols[[0usize, 5, 3][rng.int(3) as usize]] } else if kind == 3 { cols[[1usize, 7, 4][rng.int(3) as usize]] } else { cols[rng.int(cols.len() as u32) as usize] };
+        let y = y_at(x + w * 0.5);
+        b.with(translate(0.0, 0.0, z), |b| washing(b, kind, x, y, w, drop.min(max_drop), c, seed * 17 + k, wind, fine));
+        x += w + rng.range(0.06, 0.45);
+        k += 1;
+    }
+}
+
 /// Two T-posts and the lines between them, with what was hung out this morning.
 fn clothes(lod: usize) -> ModelDesc {
     let mut b = MeshBuilder::new();
@@ -379,9 +591,8 @@ fn clothes(lod: usize) -> ModelDesc {
     if lod >= 2 {
         return desc(b);
     }
-    let mut rng = Rng::new(7300);
     for (li, z) in [-0.5f32, 0.0, 0.5].iter().enumerate() {
-        let sag = 0.1 + 0.05 * li as f32;
+        let sag = 0.13 + 0.05 * li as f32;
         let line: Vec<Vec3> = (0..=10).map(|k| {
             let t = k as f32 / 10.0;
             Vec3::new(lerp(-3.0, 3.0, t), 2.09 - sag * 4.0 * t * (1.0 - t), *z)
@@ -392,20 +603,11 @@ fn clothes(lod: usize) -> ModelDesc {
         if li == 1 {
             continue;
         }
-        let mut x = -2.5 + rng.f() * 0.5;
-        while x < 2.4 {
-            let (w, drop) = (rng.range(0.35, 0.9), rng.range(0.5, 1.05));
-            let c = [[0.86, 0.86, 0.84], [0.3, 0.42, 0.62], [0.62, 0.2, 0.16], [0.84, 0.8, 0.64], [0.36, 0.5, 0.38], [0.9, 0.9, 0.88]][rng.int(6) as usize];
-            let t = (x + w * 0.5 + 3.0) / 6.0;
-            let y = 2.09 - sag * 4.0 * t * (1.0 - t);
-            b.mat(L_CANVAS, M_DEFAULT, rgb(c[0], c[1], c[2]), 0.0);
-            b.uv_scale = 1.5;
-            b.wind = 60;
-            let zz = *z;
-            b.grid(3, 3, false, |u, v| Vec3::new(x + u * w, y - drop * (1.0 - v), zz + (u * 6.0).sin() * 0.025 * (1.0 - v)), |u, v| Vec2::new(u * w, v * drop));
-            b.wind = 0;
-            x += w + rng.range(0.08, 0.7);
-        }
+        let zz = *z;
+        washing_row(&mut b, -2.75, 2.75, &|x| {
+            let t = (x + 3.0) / 6.0;
+            2.09 - sag * 4.0 * t * (1.0 - t)
+        }, zz, 1.1, 7300 + li as u32, 150.0, lod);
     }
     desc(b)
 }
@@ -505,21 +707,29 @@ fn carpet_frame(lod: usize) -> ModelDesc {
     b.mat(L_RUSTPAINT, M_DEFAULT, rgb(0.4, 0.44, 0.4), 0.0);
     b.uv_scale = 0.6;
     b.tube(&[Vec3::new(-1.3, -0.3, 0.0), Vec3::new(-1.3, 1.92, 0.0), Vec3::new(-1.22, 2.0, 0.0), Vec3::new(1.22, 2.0, 0.0), Vec3::new(1.3, 1.92, 0.0), Vec3::new(1.3, -0.3, 0.0)], &|_| 0.028, 4, false);
-    b.tube(&[Vec3::new(-1.3, 1.25, 0.0), Vec3::new(1.3, 1.25, 0.0)], &|_| 0.02, 3, false);
+    b.tube(&[Vec3::new(-1.3, 0.9, 0.0), Vec3::new(1.3, 0.9, 0.0)], &|_| 0.02, 3, false);
     if lod < 2 {
         // the carpet: thrown over the bar, hanging further down one side
-        b.wind = 22;
-        for (s, drop) in [(1.0f32, 1.0f32), (-1.0, 0.55)] {
-            b.mat(L_CANVAS, M_DEFAULT, rgb(0.46, 0.14, 0.11), 0.0);
-            b.uv_scale = 1.6;
-            b.grid(4, 4, s < 0.0, |u, v| Vec3::new(lerp(-0.75, 0.85, u), 2.03 - drop * (1.0 - v) + 0.03 * v * v, s * (0.035 + 0.02 * (1.0 - v) + (u * 7.0).sin() * 0.01)), |u, v| Vec2::new(u * 1.6, v * drop));
-            // its border, in ochre
-            b.mat(L_CANVAS, M_DEFAULT, rgb(0.66, 0.5, 0.24), 0.0);
-            for e in [0.06f32, 0.94] {
-                b.grid(1, 4, s < 0.0, |u, v| Vec3::new(lerp(-0.75, 0.85, e) + (u - 0.5) * 0.07, 2.03 - drop * (1.0 - v) + 0.03 * v * v, s * (0.04 + 0.02 * (1.0 - v))), |u, v| Vec2::new(u * 0.1, v * drop));
-            }
+        b.mat(L_CANVAS, M_DEFAULT, rgb(0.46, 0.14, 0.11), 0.0);
+        b.uv_scale = 1.6;
+        let o = Vec3::new(0.05, 2.034, 0.0);
+        folded(&mut b, o, Vec3::X * 1.6, -Vec3::Y, 0.55, 1.0, 0.012, 0.005, 0.0, 0.016, 0.0, 41, 40.0, 2.03, 1.0, lod);
+        // its border in ochre, woven a little proud of the pile, and a fringe at each end
+        b.mat(L_CANVAS, M_DEFAULT, rgb(0.66, 0.5, 0.24), 0.0);
+        for sx in [-1.0f32, 1.0] {
+            folded(&mut b, o + Vec3::X * sx * 0.7, Vec3::X * 0.07, -Vec3::Y, 0.552, 1.002, 0.012, 0.0, 0.0, 0.024, 0.0, 41, 40.0, 2.03, 1.0, lod + 1);
         }
-        b.wind = 0;
+        if lod == 0 {
+            b.mat(L_CANVAS, M_DEFAULT, rgb(0.8, 0.74, 0.6), 0.0);
+            for (zz, yy) in [(0.022f32, 2.03 - 1.0), (-0.022, 2.03 - 0.55)] {
+                for k in 0..40 {
+                    let x = -0.74 + 1.58 * k as f32 / 39.0;
+                    b.wind = 70;
+                    b.boxx(Vec3::new(x, yy - 0.03, zz), Vec3::new(0.006, 0.03, 0.003));
+                }
+            }
+            b.wind = 0;
+        }
     }
     desc(b)
 }
