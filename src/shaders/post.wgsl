@@ -189,7 +189,12 @@ fn fs_fog(in: VOut) -> @location(0) vec4f {
 @fragment
 fn fs_fog_apply(in: VOut) -> @location(0) vec4f {
     let px = vec2i(in.pos.xy);
-    let scene = textureLoad(t0, px, 0).rgb;
+    var scene = textureLoad(t0, px, 0).rgb;
+    // Nothing that is not a number, and no single pixel hundreds of times brighter than daylight, may go
+    // on to the bloom: there it becomes a white star. (Drivers differ in what pow() of a negative or a
+    // normalize() of nothing returns; this is where all of them are made the same.)
+    if (!(scene.x >= 0.0 && scene.y >= 0.0 && scene.z >= 0.0) || scene.x > 1e6 || scene.y > 1e6 || scene.z > 1e6) { scene = vec3f(0.0); }
+    scene *= min(1.0, 26.0 / max(luma(scene), 1e-4));
     let z = textureLoad(t2, px, 0).r;
     let dh = vec2i(textureDimensions(t1));
     let df = vec2i(textureDimensions(t2));
@@ -209,8 +214,9 @@ fn fs_fog_apply(in: VOut) -> @location(0) vec4f {
             wsum += ws * wz;
         }
     }
-    let fog = acc / max(wsum, 1e-5);
-    return vec4f(scene * fog.a + fog.rgb, 1.0);
+    var fog = acc / max(wsum, 1e-5);
+    if (!(fog.x >= 0.0 && fog.y >= 0.0 && fog.z >= 0.0 && fog.a >= 0.0)) { fog = vec4f(0.0, 0.0, 0.0, 1.0); }
+    return vec4f(scene * fog.a + min(fog.rgb, vec3f(60.0)), 1.0);
 }
 
 // ------------------------------------------------------------------ bloom
@@ -282,7 +288,8 @@ fn fs_tonemap(in: VOut) -> @location(0) vec4f {
     let q = in.uv - 0.5;
     let vig = 1.0 - dot(q, q) * 0.55;
     c *= vig * vig;
-    c = aces(c * 1.22);
+    if (!(c.x >= 0.0 && c.y >= 0.0 && c.z >= 0.0)) { c = vec3f(0.0); }
+    c = aces(min(c, vec3f(400.0)) * 1.22);
     var g = pow(c, vec3f(1.0 / 2.2));
     // the grade: a firmer curve with real blacks, livelier mid colours, warm light and olive shade
     g = mix(g, g * g * (3.0 - 2.0 * g), mix(0.16, 0.42, saturate(G.sun_dir.w * 1.5)));
@@ -319,7 +326,7 @@ fn fs_fxaa(in: VOut) -> @location(0) vec4f {
         // no edge to smooth here: give back the fine contrast the upscale blurred away
         let n = textureSampleLevel(t0, samp_clamp, uv + vec2f(0.0, -1.0) * ts, 0.0).rgb + textureSampleLevel(t0, samp_clamp, uv + vec2f(0.0, 1.0) * ts, 0.0).rgb
             + textureSampleLevel(t0, samp_clamp, uv + vec2f(-1.0, 0.0) * ts, 0.0).rgb + textureSampleLevel(t0, samp_clamp, uv + vec2f(1.0, 0.0) * ts, 0.0).rgb;
-        let sharp = m.rgb + (m.rgb - n * 0.25) * 0.32;
+        let sharp = m.rgb + (m.rgb - n * 0.25) * 0.16;
         return vec4f(clamp(sharp, m.rgb - 0.06, m.rgb + 0.06), 1.0);
     }
     var dir = vec2f(-((lnw + lne) - (lsw + lse)), (lnw + lsw) - (lne + lse));

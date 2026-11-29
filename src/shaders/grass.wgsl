@@ -204,7 +204,8 @@ fn fs(in: GOut) -> @location(0) vec4f {
     var alb = mix(tex.rgb * in.tint.rgb, straw, in.dry * smoothstep(0.25, 0.6, blade + in.dry * 0.25));
     // under cloud and in the wet everything is duller and darker
     alb = mix(vec3f(luma(alb)), alb, 1.0 - 0.28 * G.weather.w) * (1.0 - 0.3 * G.weather.y);
-    s.albedo = alb;
+    // (sunlit grass is olive, not neon)
+    s.albedo = mix(vec3f(luma(alb)), alb, 0.8);
     s.n = normalize(in.n);
     s.rough = mix(0.78, 0.4, G.weather.y);
     s.metal = 0.0;

@@ -199,7 +199,7 @@ fn shade_mesh(in: VOut, front: bool, alpha: f32) -> vec4f {
         var alb = mix(tex.rgb, old.rgb * 1.12, patchk * 0.7);
         var nn = mix(nt, old_n, patchk);
         // decades of oil, tar and weather
-        alb *= (0.72 + 0.52 * fbm(m * 0.13 + 3.0)) * 0.66;
+        alb *= (0.72 + 0.52 * fbm(m * 0.13 + 3.0)) * 0.52;
         // the wheel paths are polished pale
         let wpath = exp(-pow((abs(m.y) - 1.35) / 0.5, 2.0));
         alb *= 1.0 + 0.1 * wpath;
@@ -278,7 +278,7 @@ fn shade_mesh(in: VOut, front: bool, alpha: f32) -> vec4f {
             let pit = smoothstep(0.78, 0.9, vnoise(in.lp.xy * 310.0 + in.lp.zz * 270.0));
             let cloud = fbm(in.lp.xy * 6.0 + in.lp.zz * 5.0);
             rough = clamp(rough + (hair - 0.5) * 0.016 + smoothstep(0.55, 0.85, cloud) * 0.02, 0.045, 0.105);
-            albedo = albedo * (1.0 - 0.5 * pit) * mix(vec3f(1.0), vec3f(0.93, 0.9, 0.84), smoothstep(0.5, 0.8, cloud) * 0.5);
+            albedo = albedo * (1.0 - 0.12 * pit) * mix(vec3f(1.0), vec3f(0.93, 0.9, 0.84), smoothstep(0.5, 0.8, cloud) * 0.5);
         }
     } else if (model == M_PAINT) {
         s.clearcoat = 0.55;
@@ -334,6 +334,16 @@ fn shade_mesh(in: VOut, front: bool, alpha: f32) -> vec4f {
         let folds = 0.62 + 0.38 * sin((in.wp.x + in.wp.z) * 46.0 + sin(in.wp.y * 3.0) * 1.5);
         let pool = 0.55 + 0.45 * saturate(1.0 - fract(in.wp.y * 0.6 + hue));
         emissive = (min(albedo, vec3f(0.3)) * 1.6 + vec3f(0.12)) * lampc * dark * lit * 1.7 * folds * pool;
+        // somebody is at home: now and then a figure crosses between the lamp and the window
+        {
+            let who = hash12(wid + 3.1);
+            let alongw = in.wp.x + in.wp.z;
+            let tt = G.cam_pos.w * (0.05 + 0.05 * who) + who * 40.0;
+            let home = step(0.45, fract(tt * 0.31 + who * 7.0));
+            let xp = (floor(alongw / 3.2) + 0.5) * 3.2 + sin(tt * 6.283) * 1.3;
+            let body = smoothstep(0.34, 0.16, abs(alongw - xp)) * home;
+            emissive *= 1.0 - 0.8 * body;
+        }
         // by day the window lights the room: brightest near the glass, and a net curtain glows with it
         emissive += albedo * (G.amb_sky.rgb * 0.1 + G.amb_horizon.rgb * 0.1 + G.sun_color.rgb * 0.008);
         s.ao *= 0.55;
@@ -457,6 +467,16 @@ fn shade_mesh(in: VOut, front: bool, alpha: f32) -> vec4f {
         let along = q.x + q.z;
         let wall = step(abs(normalize(in.n).y), 0.5);
         let blot = onoise(vec2f(along * 0.19, q.y * 0.26) + 5.0);
+        if (layer == 50) {
+            // cast panels: the photograph's white scratches are far too loud for a wall seen whole
+            albedo = mix(albedo, vec3f(0.4, 0.385, 0.35), 0.5);
+            // every panel came out of its own mould a slightly different grey
+            albedo *= 0.94 + 0.12 * hash12(floor(vec2f(along / 3.2, q.y / 2.8)));
+        }
+        if (layer == 46 || layer == 47) {
+            // fired brick weathers towards brown: less orange, darker under the eaves
+            albedo = mix(vec3f(luma(albedo)), albedo, 0.72) * 0.84;
+        }
         if (layer == 48 || layer == 49) {
             // limewash and plaster fade: what was ochre is the colour of old paper now
             albedo = mix(vec3f(luma(albedo)), albedo, 0.5) * vec3f(0.9, 0.88, 0.8);

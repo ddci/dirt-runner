@@ -148,7 +148,7 @@ fn paving(decks: &[DeckSeg], lod: usize) -> ModelDesc {
                     // (a few slabs were replaced later with plain cast ones: greyer, but as dirty as their neighbours)
                     let cast = rng.chance(0.14);
                     let g = if cast { g * 0.8 } else { g };
-                    b.mat(if cast { L_CONCRETE } else { L_CRACKED }, M_DEFAULT, rgb(g, g * 0.985, g * 0.95), 0.0);
+                    b.mat(L_CRACKED, M_DEFAULT, rgb(g, g * 0.985, g * 0.95), 0.0);
                     b.uv_scale = 0.5;
                     b.uv_off = Vec2::new(rng.f() * 4.0, rng.f() * 4.0);
                     let c = Vec3::new(-hx + (i as f32 + 0.5) * sx, -rng.range(0.0, 0.016), z0 + (j as f32 + 0.5) * sz);
