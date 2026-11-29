@@ -225,6 +225,8 @@ pub struct Vehicle {
     pub odometer: f32,
     /// fragile box colliders (fences) hit this frame, with the push direction
     pub knocked: Vec<(usize, Vec3)>,
+    /// hard knocks on walls that stand: (prop, point, wall normal, closing speed)
+    pub wall_hits: Vec<(usize, Vec3, Vec3, f32)>,
     /// thin trees hit hard enough to be felled: collider index and push direction
     pub felled: Vec<(usize, Vec3)>,
     /// breakable props (barrels, wood piles, signs...) hit this frame: collider index and velocity
@@ -337,6 +339,7 @@ impl Vehicle {
             winch_len: 0.0,
             odometer: 0.0,
             knocked: Vec::new(),
+            wall_hits: Vec::new(),
             felled: Vec::new(),
             broken: Vec::new(),
             impacts: Vec::new(),
@@ -870,6 +873,19 @@ impl Vehicle {
                         }
                         continue;
                     }
+                    // ... and so do concrete fence panels, kiosks, garages, signs: each at its own speed
+                    if let Some((_, at)) = crate::debris::breakable(&terrain.world.props[bx.prop]) {
+                        if cv.dot(nw) < -at {
+                            if !self.knocked.iter().any(|k| k.0 == bi) {
+                                self.knocked.push((bi, cv));
+                                new_impacts.push(Impact { pole: false, point: local - rot_m.transpose() * nw * r, dir: rot_m.transpose() * nw, severity: -cv.dot(nw) * 0.7 });
+                            }
+                            continue;
+                        }
+                    }
+                    if cv.dot(nw) < -2.2 && self.wall_hits.len() < 6 && !self.wall_hits.iter().any(|h| h.0 == bx.prop) {
+                        self.wall_hits.push((bx.prop, c - nw * r, nw, -cv.dot(nw)));
+                    }
                     push += nw * (r - dist);
                 }
             }
@@ -962,7 +978,9 @@ impl Vehicle {
                 // wooden poles and lamp posts stop a slow truck but snap off at the foot under a fast one
                 let cyl = terrain.world.cyls[ci];
                 let snaps = cyl.prop != u32::MAX && matches!(terrain.world.props[cyl.prop as usize].kind, crate::world::PropKind::Pole | crate::world::PropKind::LampPost);
-                if snaps && -vn > 3.6 {
+                // (and signs, notice boards, swings and the like go down at a walking pace)
+                let gives = cyl.prop != u32::MAX && crate::debris::breakable(&terrain.world.props[cyl.prop as usize]).map_or(false, |b| -vn > b.1);
+                if (snaps && -vn > 3.6) || gives {
                     self.broken.push((ci, cv));
                     if fresh {
                         new_impacts.push(Impact { pole: true, point: local, dir: rot_m.transpose() * n, severity: -vn * 0.7 });

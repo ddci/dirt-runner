@@ -169,6 +169,8 @@ pub struct DebrisModels {
     log_birch: usize,
     log_spruce: usize,
     plank: usize,
+    /// broken masonry: a concrete slab piece, a piece of brickwork, a lump of rubble, a sheet of tin
+    chunk: [usize; 4],
     crate_box: usize,
     drum: usize,
     barrel: [usize; 2],
@@ -254,6 +256,73 @@ fn unit_box(layer: u8, tint: [u8; 4], uv: f32) -> ModelDesc {
     b.uv_scale = uv;
     b.boxx(Vec3::ZERO, Vec3::splat(0.5));
     op(b)
+}
+
+/// A unit block with its corners knocked off and its faces uneven: what a wall breaks into.
+fn broken_block(layer: u8, tint: [u8; 4], uv: f32, seed: f32) -> ModelDesc {
+    let mut b = MeshBuilder::new();
+    b.mat(layer, M_DEFAULT, tint, 0.0);
+    b.uv_scale = uv;
+    b.rbox(Vec3::ZERO, Vec3::splat(0.5), 0.07);
+    for v in &mut b.mesh.verts {
+        let p = Vec3::from(v.pos);
+        // each corner broken back by its own amount, the faces dished and humped
+        let corner = (p.x.abs() * p.y.abs() * p.z.abs() * 8.0).powf(1.5);
+        let h = ((p.x * 12.9 + p.y * 78.2 + p.z * 37.7 + seed).sin() * 43758.5).fract();
+        let wob = Vec3::new((p.y * 5.0 + seed).sin(), (p.z * 4.0 + seed * 2.0).sin(), (p.x * 6.0 - seed).sin()) * 0.035;
+        v.pos = (p * (1.0 - corner * (0.1 + 0.3 * h.abs())) + wob).into();
+    }
+    op(b)
+}
+
+/// What a thing is made of, for the way it breaks.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Stuff {
+    Wood,
+    Concrete,
+    Brick,
+    Sheet,
+}
+
+/// Things that have no recipe of their own in `shatter` but still give way to a truck: what they are made
+/// of, and the closing speed (m/s) at which they do. Slower than that, they stop it like any wall.
+pub fn breakable(p: &PropInst) -> Option<(Stuff, f32)> {
+    use crate::town::*;
+    match p.kind {
+        PropKind::FencePanel => Some((Stuff::Concrete, 3.0)),
+        PropKind::BusStop => Some((Stuff::Concrete, 4.5)),
+        PropKind::Well => Some((Stuff::Wood, 3.0)),
+        PropKind::DryWall => Some((Stuff::Concrete, 2.6)),
+        PropKind::SlabStack => Some((Stuff::Concrete, 4.0)),
+        PropKind::Banya => Some((Stuff::Wood, 6.5)),
+        PropKind::Town => match p.variant {
+            v if (T_SIGN..T_SIGN + 4).contains(&v) => Some((Stuff::Sheet, 1.4)),
+            T_BOARD | T_SANDBOX => Some((Stuff::Wood, 1.8)),
+            T_SWING | T_CLOTHES | T_CARPET => Some((Stuff::Sheet, 2.0)),
+            T_BINS => Some((Stuff::Sheet, 2.8)),
+            T_URN => Some((Stuff::Concrete, 1.8)),
+            T_KIOSK => Some((Stuff::Sheet, 4.0)),
+            v if v == T_GARAGE + 2 => Some((Stuff::Sheet, 4.5)),
+            v if (T_GARAGE..T_GARAGE + 2).contains(&v) => Some((Stuff::Brick, 5.5)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// What a building that does not fall is faced with: the rubble a hard knock brings off it.
+pub fn facing(p: &PropInst) -> Option<Stuff> {
+    use crate::town::*;
+    match p.kind {
+        PropKind::House | PropKind::Chapel | PropKind::Shed => Some(Stuff::Wood),
+        PropKind::Garage | PropKind::WaterTower | PropKind::Cistern | PropKind::RoadSlab => Some(Stuff::Concrete),
+        PropKind::Town => match p.variant {
+            T_KHR | T_SUBST => Some(Stuff::Concrete),
+            T_HOUSE_A | T_HOUSE_B | T_HOUSE_C | T_SHOP | T_BOILER | T_CHIMNEY => Some(Stuff::Brick),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 impl DebrisModels {
@@ -471,6 +540,18 @@ impl DebrisModels {
             log_birch: r.add_model(&unit_log(L_BARK_BIRCH, rgb(0.95, 0.95, 0.95))),
             log_spruce: r.add_model(&unit_log(L_LOGS, rgb(0.8, 0.7, 0.58))),
             plank: r.add_model(&unit_box(L_PLANKS, rgb(0.62, 0.58, 0.54), 1.0)),
+            chunk: [
+                r.add_model(&broken_block(L_CONCRETE, rgb(0.62, 0.61, 0.58), 0.9, 3.0)),
+                r.add_model(&broken_block(L_BRICK, rgb(0.8, 0.74, 0.7), 1.2, 9.0)),
+                r.add_model(&{
+                    let mut b = MeshBuilder::new();
+                    b.mat(L_CONCRETE, M_DEFAULT, rgb(0.6, 0.58, 0.55), 0.0);
+                    b.uv_scale = 1.3;
+                    b.blob(Vec3::ZERO, Vec3::new(0.5, 0.38, 0.44), 3, |d| 0.22 * (d.x * 4.1 + 1.0).sin() * (d.y * 3.3).cos() + 0.14 * (d.z * 6.7 + d.x * 5.0).sin());
+                    op(b)
+                }),
+                r.add_model(&unit_box(L_RUST, rgb(0.6, 0.6, 0.6), 1.2)),
+            ],
             crate_box,
             drum: r.add_model(&lay(&drum_src)),
             barrel: [r.add_model(&lay(&crate::props::barrel(0))), r.add_model(&lay(&crate::props::barrel(1)))],
@@ -723,6 +804,120 @@ impl Debris {
     }
 
     /// Turn a static prop into loose parts. `push` is the velocity of whatever hit it.
+    /// One piece of `stuff`, `size` across, as a body.
+    fn piece(&mut self, m: &DebrisModels, stuff: Stuff, pos: Vec3, rot: Quat, size: Vec3, lump: bool) -> Body {
+        let vol = size.x * size.y * size.z;
+        let g = self.rng.range(0.82, 1.1);
+        let (model, mass, tint, mat) = match stuff {
+            Stuff::Wood => (m.plank, (vol * 550.0).clamp(0.6, 90.0), [g, g * 0.97, g * 0.92, 0.0], HIT_KNOCK),
+            Stuff::Concrete => (if lump { m.chunk[2] } else { m.chunk[0] }, (vol * 2300.0).clamp(1.5, 600.0), [g, g, g * 0.98, 0.0], HIT_STONE),
+            Stuff::Brick => (if lump { m.chunk[2] } else { m.chunk[1] }, (vol * 1800.0).clamp(1.5, 500.0), if lump { [g * 1.25, g * 0.7, g * 0.55, 0.0] } else { [g, g, g, 0.0] }, HIT_STONE),
+            Stuff::Sheet => (m.chunk[3], (vol * 7800.0).clamp(0.8, 60.0), [g * 0.8, g * 0.82, g * 0.85, 0.0], HIT_HOLLOW),
+        };
+        let mut b = body(pos, rot, Shape::Box(size * 0.5), mass, model, size, tint);
+        b.mat = mat;
+        b.friction = 0.8;
+        b
+    }
+
+    /// A thing with no recipe of its own comes apart into pieces of its own bulk: a wall into slabs, a
+    /// hollow box into the panels of its shell, a post into lengths; and a scatter of small rubble.
+    pub fn shatter_box(&mut self, m: &DebrisModels, center: Vec3, half: Vec3, yaw: f32, push: Vec3, stuff: Stuff, veh: &Vehicle) {
+        let rot = Quat::from_rotation_y(yaw);
+        let cnt = |h: f32| -> usize { if h < 0.13 { 1 } else { ((2.0 * h / 0.6).round() as usize).clamp(1, 5) } };
+        let (nx, ny, nz) = (cnt(half.x), cnt(half.y), cnt(half.z));
+        let hollow = half.x > 0.55 && half.y > 0.55 && half.z > 0.55;
+        let wall = match stuff {
+            Stuff::Sheet => 0.012,
+            Stuff::Wood => 0.035,
+            Stuff::Concrete => 0.1,
+            Stuff::Brick => 0.14,
+        };
+        let cell = Vec3::new(2.0 * half.x / nx as f32, 2.0 * half.y / ny as f32, 2.0 * half.z / nz as f32);
+        let mut parts: Vec<Body> = Vec::new();
+        for i in 0..nx {
+            for j in 0..ny {
+                for k in 0..nz {
+                    let (ex, ez, top) = (i == 0 || i + 1 == nx, k == 0 || k + 1 == nz, j + 1 == ny);
+                    if hollow && !(ex || ez || top) {
+                        continue;
+                    }
+                    let mut size = cell * Vec3::new(self.rng.range(0.72, 0.98), self.rng.range(0.72, 0.98), self.rng.range(0.72, 0.98));
+                    // a solid thing of sheet or board is thin in its thinnest direction
+                    if !hollow && matches!(stuff, Stuff::Sheet | Stuff::Wood) {
+                        if size.x <= size.y && size.x <= size.z {
+                            size.x = size.x.min(wall * 2.0);
+                        } else if size.z <= size.y {
+                            size.z = size.z.min(wall * 2.0);
+                        } else {
+                            size.y = size.y.min(wall * 2.0);
+                        }
+                    }
+                    if hollow {
+                        // panels of the shell: thin across the wall they come from
+                        if top && !(ex || ez) {
+                            size.y = wall;
+                        } else if ex && (!ez || cell.x < cell.z) {
+                            size.x = wall;
+                        } else {
+                            size.z = wall;
+                        }
+                    }
+                    let l = Vec3::new(-half.x + (i as f32 + 0.5) * cell.x, -half.y + (j as f32 + 0.5) * cell.y, -half.z + (k as f32 + 0.5) * cell.z);
+                    let tilt = Quat::from_euler(glam::EulerRot::XYZ, self.rng.sf() * 0.06, self.rng.sf() * 0.06, self.rng.sf() * 0.06);
+                    let b = self.piece(m, stuff, center + rot * l, rot * tilt, size, false);
+                    parts.push(b);
+                    if parts.len() >= 46 {
+                        break;
+                    }
+                }
+            }
+        }
+        // what crumbles off where the pieces part
+        if matches!(stuff, Stuff::Concrete | Stuff::Brick) {
+            for _ in 0..(6 + (half.x * half.y * 6.0) as usize).min(16) {
+                let l = Vec3::new(self.rng.sf() * half.x, self.rng.sf() * half.y, self.rng.sf() * half.z);
+                let s = self.rng.range(0.07, 0.2);
+                let q = Quat::from_euler(glam::EulerRot::XYZ, self.rng.sf() * 3.0, self.rng.sf() * 3.0, self.rng.sf() * 3.0);
+                let size = Vec3::new(s, s * self.rng.range(0.5, 0.9), s * self.rng.range(0.6, 1.0));
+                let b = self.piece(m, stuff, center + rot * l, q, size, true);
+                parts.push(b);
+            }
+        }
+        let inv = veh.rot.inverse();
+        let sp = push.length();
+        for mut b in parts {
+            let l = inv * (b.pos - veh.pos);
+            let side = (l.z.abs() - 1.35).max(0.0);
+            let ahead = (l.x.abs() - 4.3).max(0.0);
+            // pieces in the truck's path are thrown; the rest drop where they stood
+            let k = (1.0 - smoothstep(0.0, 1.2, side)) * (1.0 - smoothstep(0.0, 2.0, ahead));
+            let jitter = Vec3::new(self.rng.sf(), self.rng.f() * 1.3, self.rng.sf());
+            b.vel = push * self.rng.range(0.35, 0.8) * k + jitter * (0.3 + sp * 0.14 * (0.3 + 0.7 * k));
+            b.ang = Vec3::new(self.rng.sf(), self.rng.sf(), self.rng.sf()) * (0.4 + sp * 0.45 * (0.2 + 0.8 * k));
+            self.push(b);
+        }
+    }
+
+    /// A hard knock on a wall that stands: chips and lumps of its facing fly off and lie where they fall.
+    pub fn rubble(&mut self, m: &DebrisModels, point: Vec3, normal: Vec3, speed: f32, stuff: Stuff) {
+        let n = ((speed * 2.2) as usize).clamp(4, 14);
+        for _ in 0..n {
+            let s = self.rng.range(0.05, 0.19) * (0.7 + speed * 0.05).min(1.4);
+            let size = match stuff {
+                Stuff::Wood => Vec3::new(s * self.rng.range(2.0, 5.0), s * 0.45, s * 0.2),
+                Stuff::Sheet => Vec3::new(s * 2.0, s * 1.4, 0.008),
+                _ => Vec3::new(s, s * self.rng.range(0.5, 0.9), s * self.rng.range(0.6, 1.0)),
+            };
+            let q = Quat::from_euler(glam::EulerRot::XYZ, self.rng.sf() * 3.0, self.rng.sf() * 3.0, self.rng.sf() * 3.0);
+            let side = Vec3::new(self.rng.sf(), self.rng.sf() * 0.6, self.rng.sf());
+            let mut b = self.piece(m, stuff, point + normal * 0.12 + side * 0.45, q, size, true);
+            b.vel = normal * self.rng.range(0.8, 2.6) * (0.5 + speed * 0.16) + Vec3::Y * self.rng.range(0.4, 2.8) + side * 1.4;
+            b.ang = Vec3::new(self.rng.sf(), self.rng.sf(), self.rng.sf()) * 7.0;
+            self.push(b);
+        }
+    }
+
     pub fn shatter(&mut self, m: &DebrisModels, p: &PropInst, push: Vec3, veh: &Vehicle) {
         let base = Mat4::from_rotation_translation(Quat::from_rotation_y(p.yaw), p.pos);
         let rot = Quat::from_rotation_y(p.yaw);

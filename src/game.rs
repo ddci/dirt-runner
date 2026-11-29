@@ -86,6 +86,7 @@ pub struct Game {
     pub trailer: crate::trailer::Trailer,
     pub mission: Mission,
     marker: usize,
+    rubble_cd: f32,
     /// lumps of mud in flight
     clod_models: [usize; 3],
     /// lights far beyond the edge of the map: a settlement, a mast (position, colour, size, power)
@@ -261,6 +262,7 @@ impl Game {
             trailer,
             mission: Mission { stage: Stage::Deliver(0), timer: 0.0, runs: 0, delivered: 0, loaded: 0 },
             marker,
+            rubble_cd: 0.0,
             clod_models,
             far_lights,
             glow_tmp: Vec::new(),
@@ -555,24 +557,64 @@ impl Game {
             }
         };
         // light structures the truck drives into come apart into loose, physical pieces
-        let mut broke: Vec<(usize, Vec3)> = Vec::new();
+        let mut broke: Vec<(usize, Vec3, Option<(Vec3, Vec3, f32)>)> = Vec::new();
         for (bi, push) in self.veh.knocked.drain(..) {
-            let b = &mut self.terrain.world.boxes[bi];
+            let b = self.terrain.world.boxes[bi];
             if b.half.x > 0.0 {
-                b.half = Vec3::ZERO;
-                broke.push((b.prop, push));
+                broke.push((b.prop, push, Some((b.center, b.half, b.yaw))));
+                // whatever else stood for the same thing is gone with it
+                for o in self.terrain.world.boxes.iter_mut().filter(|o| o.prop == b.prop) {
+                    o.half = Vec3::ZERO;
+                }
+                for o in self.terrain.world.cyls.iter_mut().filter(|o| o.prop as usize == b.prop && o.tree == u32::MAX) {
+                    o.r = 0.0;
+                }
+            }
+        }
+        // walls that stand lose chips of their facing to a hard knock
+        self.rubble_cd -= dt;
+        for (prop, point, normal, speed) in self.veh.wall_hits.drain(..) {
+            let p = self.terrain.world.props[prop];
+            if let (Some(stuff), true) = (crate::debris::facing(&p), self.rubble_cd <= 0.0) {
+                self.rubble_cd = 0.35;
+                self.debris.rubble(&self.scene.debris_models, point, normal, speed, stuff);
+                self.particles.impact_burst(point, normal * 2.0, (speed * 0.5).min(4.0));
+                self.audio.hit(HIT_STONE, (speed / 8.0).min(1.0));
+                if speed > 4.0 && stuff != crate::debris::Stuff::Wood {
+                    // the panes above let go as well
+                    self.particles.glass_burst(point + Vec3::Y * 1.2, normal * 2.0);
+                    self.audio.hit(HIT_GLASS, 0.5);
+                }
             }
         }
         for (ci, push) in self.veh.broken.drain(..) {
             let c = &mut self.terrain.world.cyls[ci];
             if c.r > 0.0 && c.prop != u32::MAX {
                 c.r = 0.0;
-                broke.push((c.prop as usize, push));
+                let prop = c.prop;
+                let p = self.terrain.world.props[prop as usize];
+                // a thing on posts: all its posts go, and it breaks as the flat thing it is
+                let geo = crate::debris::breakable(&p).map(|_| {
+                    let half = if p.kind == crate::world::PropKind::Town && (crate::town::T_SIGN..crate::town::T_SIGN + 4).contains(&p.variant) { Vec3::new(0.36, 1.3, 0.03) } else { Vec3::new(1.05, 1.1, 0.05) };
+                    (p.pos + Vec3::Y * half.y, half, p.yaw)
+                });
+                if geo.is_some() {
+                    for o in self.terrain.world.cyls.iter_mut().filter(|o| o.prop == prop) {
+                        o.r = 0.0;
+                    }
+                }
+                broke.push((prop as usize, push, geo));
             }
         }
-        for (prop, push) in broke {
+        for (prop, push, geo) in broke {
             let p = self.terrain.world.props[prop];
-            self.debris.shatter(&self.scene.debris_models, &p, push, &self.veh);
+            match (crate::debris::breakable(&p), geo) {
+                (Some((stuff, _)), Some((c, h, yaw))) => {
+                    self.debris.shatter_box(&self.scene.debris_models, c, h, yaw, push, stuff, &self.veh);
+                    self.particles.impact_burst(c, push * 0.3, 3.0);
+                }
+                _ => self.debris.shatter(&self.scene.debris_models, &p, push, &self.veh),
+            }
             self.scene.hide_prop(prop);
             let (kind, gain, mass) = breaks(p.kind);
             let hard = saturate(push.length() / 6.0);
