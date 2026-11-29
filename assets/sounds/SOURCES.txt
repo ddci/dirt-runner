@@ -1,0 +1,8 @@
+Recordings from Wikimedia Commons, trimmed, normalised and made loopable.
+
+forest.wav   "Reggelirigók.ogg" by Ödönke, 2005 - Public domain (PD-self)
+             https://commons.wikimedia.org/wiki/File:Reggelirig%C3%B3k.ogg
+hens.wav     "Hens leaving coop.ogg" by alys - Public domain
+             https://commons.wikimedia.org/wiki/File:Hens_leaving_coop.ogg
+rooster.wav  "Medium rooster crowing.ogg" by alys - Public domain
+             https://commons.wikimedia.org/wiki/File:Medium_rooster_crowing.ogg

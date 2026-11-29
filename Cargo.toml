@@ -1,0 +1,26 @@
+[package]
+name = "dirtrunner"
+version = "0.1.0"
+edition = "2021"
+description = "DIRT RUNNER - off-road driving simulator on a custom engine"
+
+[dependencies]
+wgpu = { version = "=30.0.1", default-features = false, features = ["wgsl", "dx12", "metal", "vulkan"] }
+winit = { version = "=0.30.13", default-features = false, features = ["rwh_06"] }
+glam = { version = "=0.32.1", features = ["bytemuck"] }
+bytemuck = { version = "1", features = ["derive"] }
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg"] }
+cpal = { version = "=0.17.3", optional = true }
+futures-lite = "2"
+log = "0.4"
+
+[features]
+default = ["audio"]
+audio = ["dep:cpal"]
+
+[profile.dev]
+opt-level = 2
+
+[profile.release]
+opt-level = 3
+debug = 0

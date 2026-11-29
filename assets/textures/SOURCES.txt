@@ -1,0 +1,69 @@
+Photographic surface textures from Poly Haven (https://polyhaven.com), licence CC0.
+Repacked to 1024 px: *_a = colour, *_n = normal x, normal y (flipped), roughness, *_h = height, ambient occlusion.
+
+grass: forrest_ground_01
+forest: forest_ground_04
+leaves: forest_leaves_03
+dirt: stony_dirt_path
+mud: brown_mud_03
+rock: gravel_stones
+drymud: mud_cracked_dry_03
+bark_spruce: bark_willow
+bark_pine: pine_bark
+planks: old_planks_02
+roof: corrugated_iron_02
+brick: brick_wall_001
+concrete: concrete_floor_worn_001
+rust: rusty_metal_02
+painted: distressed_painted_planks
+logs: rough_wood (rotated a quarter turn)
+hay: thatch_roof_angled
+canvas: rough_linen
+
+From ambientCG (https://ambientcg.com), licence CC0, repacked the same way:
+moss: Moss003
+rubber: Rubber004
+bark_birch: Bark009 (used for surface detail only; the birch pattern itself is drawn)
+
+Foliage cards (fol_*.png) are composed by tools/make_foliage.py from CC0 plant atlases:
+Poly Haven models fir_tree_01, pine_tree_01, shrub_01, shrub_03, fern_02;
+ambientCG atlases LeafSet009, Foliage001, Foliage002.
+
+More from Poly Haven:
+stone: rock_boulder_dry
+drywall: rock_wall_10
+Wildflower heads in fol_grass_card3.png: Poly Haven model dandelion_01.
+tread: metal_plate
+leather: fabric_leather_01
+paint: green_metal_rust (surface detail only; the colour comes from the model)
+
+Scanned models in assets/scans (converted by tools/import_scans.py), all Poly Haven, licence CC0:
+rocks: rock_moss_set_01, rock_moss_set_02, boulder_01, stone_01, rock_07
+dead wood: tree_stump_01, tree_stump_02, dead_tree_trunk, dead_tree_trunk_02, dry_branches_medium_01, pine_roots
+plants: fern_02, shrub_02
+
+Tree foliage (fol_spruce, fol_larch, fol_pine, fol_birch, fol_bush, fol_rowan) is now a sheet of four
+small sprigs per texture, composed by tools/make_foliage.py from the same atlases as before.
+fol_birch_far and fol_pine_far are the earlier whole-spray cards, kept for the far tree models.
+
+Village and depot props in assets/scans (Poly Haven, CC0): modular_electricity_poles, street_lamp_01, street_lamp_02,
+concrete_road_barrier, concrete_road_barrier_02, covered_car, old_military_compressor, wooden_picnic_table, old_tyre,
+rusted_wheel_rim_01, Barrel_01, Barrel_02, barrel_03, barrel_stove, metal_trash_can, old_military_crate,
+wooden_crate_01, wooden_crate_02, propane_tank, metal_jerrycan, portable_generator, hand_truck, power_box_01,
+utility_box_01, utility_box_02, water_manhole_cover, cement_bag, wooden_ladder, trashbag, painted_wooden_bench,
+wooden_bucket_01, watering_can_metal_01. The small ones share texture sheets (sheet_N), four to a sheet.
+
+The town (streets and walls), all Poly Haven, licence CC0, 1k maps repacked the same way:
+asphalt: asphalt_04
+asphalt2: asphalt_02
+paving: floor_pavement
+cracked: cracked_concrete
+brick_red: church_bricks_02
+brick_patch: red_brick_plaster_patch_02
+plaster: rough_plaster_broken
+plaster_brick: damaged_plaster
+panel: pebble_embedded_concrete (colour lightened and desaturated: gain 4.6 in linear light, saturation 0.5)
+slate: asbestos_sheet (colour lightened and desaturated: gain 2.6, saturation 0.45)
+rustpaint: rusty_metal_04
+debris: concrete_debris
+The height maps of these are stretched to the full range (1st to 99th percentile).

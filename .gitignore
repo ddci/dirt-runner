@@ -1,0 +1,8 @@
+target/
+*.png
+!assets/textures/*.png
+!assets/scans/*.png
+.DS_Store
+dist/mac/
+dist/*.zip
+.claude/
