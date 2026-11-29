@@ -1247,32 +1247,109 @@ fn build_cab(b: &mut MeshBuilder, g: &mut MeshBuilder) {
         }
     }
     let surf = |li: usize, ci: usize, off: f32| -> Vec3 { pos[li * nc + ci % nc] + nrm[li * nc + ci % nc] * off };
-    // window gaskets
-    let gasket = |b: &mut MeshBuilder, c0: usize, c1: usize, y0: f32, y1: f32, rad: f32| {
+    // A window is not a rectangle cut in a sheet. Its corners are radiused, the front edge of a door glass
+    // leans back with the screen pillar, and the rubber follows that line. The glass behind is a plain
+    // rectangle; body metal (outside) and trim (inside) cover what lies beyond the true opening.
+    // `rake` pulls the two top corners in (at c0 and at c1), `rad` are the corner radii: bottom c0, bottom c1,
+    // top c1, top c0.
+    let shaped = |b: &mut MeshBuilder, c0: usize, c1: usize, y0: f32, y1: f32, rake: [f32; 2], rad: [f32; 4], gr: f32| {
         let (l0, l1) = (lvl_of(y0), lvl_of(y1));
-        let mut path: Vec<Vec3> = Vec::new();
-        for c in c0..=c1 {
-            path.push(surf(l0, c, 0.0));
+        let (p00, p10, p11, p01) = (surf(l0, c0, 0.0), surf(l0, c1, 0.0), surf(l1, c1, 0.0), surf(l1, c0, 0.0));
+        let n = (nrm[l0 * nc + c0 % nc] + nrm[l0 * nc + c1 % nc] + nrm[l1 * nc + c1 % nc] + nrm[l1 * nc + c0 % nc]).normalize();
+        let (w, h) = (((p10 - p00).length() + (p11 - p01).length()) * 0.5, ((p01 - p00).length() + (p11 - p10).length()) * 0.5);
+        let at = |q: Vec2, off: f32| -> Vec3 {
+            let (u, v) = (q.x / w, q.y / h);
+            p00.lerp(p10, u).lerp(p01.lerp(p11, u), v) + n * off
+        };
+        let quad = [Vec2::new(0.0, 0.0), Vec2::new(w, 0.0), Vec2::new(w - rake[1], h), Vec2::new(rake[0], h)];
+        let mut outline: Vec<Vec2> = Vec::new();
+        for k in 0..4 {
+            let (pv, cu, nx) = (quad[(k + 3) % 4], quad[k], quad[(k + 1) % 4]);
+            let (d0, d1) = ((pv - cu).normalize(), (nx - cu).normalize());
+            let half = d0.dot(d1).clamp(-1.0, 1.0).acos() * 0.5;
+            let t = rad[k] / half.tan();
+            let centre = cu + (d0 + d1).normalize() * (rad[k] / half.sin());
+            let (v0, v1) = (cu + d0 * t - centre, cu + d1 * t - centre);
+            for j in 0..=7 {
+                outline.push(centre + v0.lerp(v1, j as f32 / 7.0).normalize() * rad[k]);
+            }
         }
-        for l in l0..=l1 {
-            path.push(surf(l, c1, 0.0));
+        // a point of the outline in the direction of each corner of the glass, so the cover reaches into it
+        let c = Vec2::new(w * 0.5, h * 0.5);
+        for corner in [Vec2::new(0.0, 0.0), Vec2::new(w, 0.0), Vec2::new(w, h), Vec2::new(0.0, h)] {
+            let d = corner - c;
+            for i in 0..outline.len() {
+                let (a, e) = (outline[i], outline[(i + 1) % outline.len()]);
+                let se = e - a;
+                let det = d.x * (-se.y) - d.y * (-se.x);
+                if det.abs() < 1e-8 {
+                    continue;
+                }
+                let r = a - c;
+                let s1 = (r.x * (-se.y) - r.y * (-se.x)) / det;
+                let t1 = (d.x * r.y - d.y * r.x) / det;
+                if s1 > 0.0 && t1 > 1e-4 && t1 < 1.0 - 1e-4 {
+                    outline.insert(i + 1, a + se * t1);
+                    break;
+                }
+            }
         }
-        for c in (c0..=c1).rev() {
-            path.push(surf(l1, c, 0.0));
+        let proj = |o: Vec2| -> Vec2 {
+            let d = o - c;
+            let k = (w * 0.5 / d.x.abs().max(1e-6)).min(h * 0.5 / d.y.abs().max(1e-6));
+            c + d * k
+        };
+        let m = outline.len();
+        for inner in [false, true] {
+            if inner {
+                interior(b)
+            } else {
+                paint(b)
+            }
+            let (off, nn) = if inner { (-0.033, -n) } else { (0.003, n) };
+            for i in 0..m {
+                let (o0, o1) = (outline[i], outline[(i + 1) % m]);
+                let (r0, r1) = (proj(o0), proj(o1));
+                if (o0 - r0).length() + (o1 - r1).length() < 2e-4 {
+                    continue;
+                }
+                let pts = [at(o0, off), at(o1, off), at(r1, off), at(r0, off)];
+                let vi = pts.map(|q| b.v(q, nn, Vec2::new(q.x + q.z, q.y)));
+                let gn = (pts[2] - pts[0]).cross(pts[3] - pts[1]);
+                if gn.dot(nn) > 0.0 {
+                    b.quad_idx(vi[0], vi[1], vi[2], vi[3]);
+                } else {
+                    b.quad_idx(vi[0], vi[3], vi[2], vi[1]);
+                }
+            }
         }
-        for l in (l0..=l1).rev() {
-            path.push(surf(l, c0, 0.0));
-        }
-        b.tube(&path, &|_| rad, 6, false);
+        rubber(b);
+        let mut path: Vec<Vec3> = outline.iter().map(|q| at(*q, 0.004)).collect();
+        path.push(path[0]);
+        path.push(path[1]);
+        b.tube(&path, &|_| gr, 6, false);
     };
-    rubber(b);
     let ws = seg_start(4);
-    gasket(b, ws, ws + counts[4], 1.56, 2.16, 0.02);
+    shaped(b, ws, ws + counts[4], 1.56, 2.16, [0.035, 0.035], [0.05, 0.05, 0.1, 0.1], 0.02);
     let rs = seg_start(2);
-    gasket(b, rs + 4, rs + 15, 1.56, 2.16, 0.018);
+    shaped(b, rs + 4, rs + 15, 1.56, 2.16, [0.0, 0.13], [0.05, 0.045, 0.06, 0.11], 0.018);
     let ls = seg_start(6);
-    gasket(b, ls + 1, ls + 12, 1.56, 2.16, 0.018);
-    gasket(b, seg_start(8) + 1, nc + 3, 1.76, 2.16, 0.016);
+    shaped(b, ls + 1, ls + 12, 1.56, 2.16, [0.13, 0.0], [0.045, 0.05, 0.11, 0.06], 0.018);
+    shaped(b, seg_start(8) + 1, nc + 3, 1.76, 2.16, [0.02, 0.02], [0.06, 0.06, 0.08, 0.08], 0.016);
+    // the lines pressed and welded into a cab: a drip rail over each door, a swage along the flank at the
+    // height of the door handle, a rib round the roof
+    paint(b);
+    for st in [rs, ls] {
+        let lr = lvl_of(2.22);
+        let rail: Vec<Vec3> = (st - 2..=st + 18).map(|c| surf(lr, c, 0.004)).collect();
+        b.tube(&rail, &|i| if i == 0 || i == 20 { 0.004 } else { 0.012 }, 6, true);
+        let lb = lvl_of(1.1);
+        let bead: Vec<Vec3> = (st..=st + 16).map(|c| surf(lb, c, -0.004)).collect();
+        b.tube(&bead, &|_| 0.011, 6, true);
+        let lw = lvl_of(1.5);
+        let waist: Vec<Vec3> = (st..=st + 16).map(|c| surf(lw, c, -0.005)).collect();
+        b.tube(&waist, &|_| 0.009, 6, true);
+    }
     // windscreen centre pillar and door quarter bars
     paint(b);
     {

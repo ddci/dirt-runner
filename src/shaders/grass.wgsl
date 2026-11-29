@@ -7,6 +7,7 @@ struct GOut {
     @location(3) n: vec3f,
     @location(4) dry: f32,
     @location(5) @interpolate(flat) layer: i32,
+    @location(6) @interpolate(flat) fade: f32,
 };
 
 @vertex
@@ -45,7 +46,12 @@ fn vs(@location(0) v: vec4f, @builtin(instance_index) ii: u32) -> GOut {
         // the clumps grow in where the single plants thin out, and thin out themselves far away
         far = smoothstep(R * 0.5, R * 0.9, dist);
         keep = mix(1.0, 0.35, far);
-        scale = smoothstep(r_near * 0.38, r_near * 0.8, dist);
+        scale = smoothstep(r_near * 0.3, r_near * 0.42, dist);
+    }
+    // towards the edge of its ring a plant thins to nothing at full height: it is not seen to grow
+    var fade = 1.0;
+    if (ring) {
+        fade = smoothstep(r_near * 0.4, r_near * 0.8, dist) * (1.0 - smoothstep(R * 0.72, R * 0.97, dist));
     }
     // the grassy crown between the wheel tracks grows its own low tufts
     let det = textureSampleLevel(detail_tex, samp_clamp, uvw, 0.0);
@@ -60,8 +66,14 @@ fn vs(@location(0) v: vec4f, @builtin(instance_index) ii: u32) -> GOut {
         scale = 0.0;
     }
     // distant clumps thin out by shrinking away, never by popping
-    scale *= smoothstep(0.0, 0.14, keep - h2.x);
-    scale *= 1.0 - smoothstep(R * 0.8, R * 0.97, dist);
+    if (ring) {
+        scale *= smoothstep(0.0, 0.14, keep - h2.x);
+    } else {
+        // single plants: each has its own distance at which it is gone, and dissolves on the way there
+        let gone = mix(0.5, 0.95, h2.x) * R;
+        fade = 1.0 - smoothstep(gone * 0.72, gone, dist);
+        if (fade <= 0.0) { scale = 0.0; }
+    }
     scale *= 1.0 - smoothstep(-0.03, 0.02, wat - d);
     let flat = smoothstep(0.010, 0.035, -d);
     // plant type. Plants grow in patches: a slowly varying field decides what dominates here,
@@ -148,6 +160,7 @@ fn vs(@location(0) v: vec4f, @builtin(instance_index) ii: u32) -> GOut {
     let mx = mix(v.x, -v.x, step(0.5, fract(h.x * 13.7)));
     o.uv = tile + vec2f(0.004) + vec2f(mx + 0.5, 1.0 - v.y) * 0.492;
     o.layer = layer;
+    o.fade = fade;
     // colour drifts across the ground: lush dark green in the damp, yellower on dry rises, and every
     // plant a little different from its neighbour
     let g = 0.72 + 0.5 * h2.y;
@@ -167,7 +180,7 @@ fn vs(@location(0) v: vec4f, @builtin(instance_index) ii: u32) -> GOut {
 fn galpha(in: GOut) -> f32 {
     let a = textureSample(tex_albedo, samp_repeat, in.uv, in.layer).a;
     // (blades right against the lens thin out: a card filling half the screen is a card, not grass)
-    return saturate((a - 0.4) / max(fwidth(a), 0.03) + 0.5) * smoothstep(0.34, 0.42, distance(G.cam_pos.xyz, in.wp));
+    return saturate((a - 0.4) / max(fwidth(a), 0.03) + 0.5) * smoothstep(0.34, 0.42, distance(G.cam_pos.xyz, in.wp)) * in.fade;
 }
 
 @fragment

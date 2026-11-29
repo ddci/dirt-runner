@@ -464,6 +464,7 @@ pub fn paint(plan: &Plan, f: &[PathField], splat: &mut [[u8; 4]], aux: &mut [[u8
                 }
             }
         }
+        let mut on_road = 0.0f32;
         for (si, st) in plan.streets.iter().enumerate() {
             let d = bilinear(&f[si].dist, HM, x, z);
             if d > st.half + 6.0 {
@@ -472,6 +473,8 @@ pub fn paint(plan: &Plan, f: &[PathField], splat: &mut [[u8; 4]], aux: &mut [[u8
             let (s, t) = st.locate(p);
             let len = st.path.length();
             let ends = (if st.ragged[0] { smoothstep(0.5, 7.0, s) } else { 1.0 }) * (if st.ragged[1] && si == 0 { smoothstep(0.5, 7.0, len - s) } else { 1.0 });
+            // (one street's verge weeds must not stand on the asphalt of the street it joins)
+            on_road = on_road.max((1.0 - smoothstep(st.half + 0.5, st.half + 1.3, d)) * ends);
             let own = (1.0 - smoothstep(st.half + 2.6, st.half + 5.5, d + n1 * 0.8)) * ends;
             k = k.max(own);
             // the verge: sand and gravel washed off the road, weeds further out
@@ -498,7 +501,7 @@ pub fn paint(plan: &Plan, f: &[PathField], splat: &mut [[u8; 4]], aux: &mut [[u8
                 road = road.max(bed);
             }
         }
-        ([dirt, 0.0, rock, 0.0], k, grass, road, shade)
+        ([dirt, 0.0, rock, 0.0], k, grass * (1.0 - on_road), road, shade)
     };
     let (a0, a1, b0, b1) = ((((X0 + HALF) / WORLD) * SM as f32) as usize, (((X1 + HALF) / WORLD) * SM as f32) as usize, (((Z0 + HALF) / WORLD) * SM as f32) as usize, (((Z1 + HALF) / WORLD) * SM as f32) as usize);
     let rows = b1 - b0 + 1;

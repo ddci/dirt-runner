@@ -102,8 +102,11 @@ pub(crate) fn window(b: &mut MeshBuilder, wn: &Win, lod: usize, room: u8, seed: 
     let (hw, hh, d) = (wn.w * 0.5, wn.h * 0.5, wn.depth);
     let pane = room_col([0.15, 0.18, 0.21], room);
     if lod >= 2 {
+        // far off: the dark of the room, and a pane over it that still throws back the sky
         b.mat(L_WHITE, M_ROOM, pane, 0.2);
         b.quad(Vec3::new(-hw, -hh, 0.015), Vec3::new(hw, -hh, 0.015), Vec3::new(hw, hh, 0.015), Vec3::new(-hw, hh, 0.015));
+        b.mat(L_WHITE, M_GLASS, rgb(0.1, 0.12, 0.13), 0.05);
+        b.quad(Vec3::new(-hw, -hh, 0.03), Vec3::new(hw, -hh, 0.03), Vec3::new(hw, hh, 0.03), Vec3::new(-hw, hh, 0.03));
         return;
     }
     if wn.sill {
@@ -145,8 +148,20 @@ pub(crate) fn window(b: &mut MeshBuilder, wn: &Win, lod: usize, room: u8, seed: 
     b.uv_off = Vec2::ZERO;
     let q = |b: &mut MeshBuilder, z: f32| b.quad(Vec3::new(-hw, -hh, z), Vec3::new(hw, -hh, z), Vec3::new(hw, hh, z), Vec3::new(-hw, hh, z));
     if lod == 1 {
-        b.mat(L_WHITE, M_ROOM, pane, 0.2);
-        q(b, zf - 0.012);
+        // the room as a flat back wall a little way in, a net curtain across half of it, glass in front
+        let paper = PAPER[(seed as usize / 3) % PAPER.len()];
+        b.mat(L_WHITE, M_ROOM, room_col([paper[0] * 0.5, paper[1] * 0.5, paper[2] * 0.5], room), 0.9);
+        q(b, zf - 0.3);
+        if seed % 6 != 0 {
+            let drape = DRAPE[(seed as usize / 7) % DRAPE.len()];
+            b.mat(L_CANVAS, M_ROOM, room_col(drape, room), 0.0);
+            b.uv_scale = 2.0;
+            let sx = if seed % 2 == 0 { -1.0 } else { 1.0 };
+            let cw = hw * (0.45 + 0.5 * hf(seed, 5));
+            b.quad(Vec3::new(sx * hw - cw.min(hw) * (sx + 1.0), -hh, zf - 0.08), Vec3::new(sx * hw - cw.min(hw) * (sx - 1.0), -hh, zf - 0.08), Vec3::new(sx * hw - cw.min(hw) * (sx - 1.0), hh, zf - 0.08), Vec3::new(sx * hw - cw.min(hw) * (sx + 1.0), hh, zf - 0.08));
+        }
+        b.mat(L_WHITE, M_GLASS, rgb(0.1, 0.12, 0.13), 0.05);
+        q(b, zf);
         return;
     }
     b.mat(L_WHITE, M_GLASS, rgb(0.1, 0.12, 0.13), 0.05);
@@ -155,7 +170,7 @@ pub(crate) fn window(b: &mut MeshBuilder, wn: &Win, lod: usize, room: u8, seed: 
     let (z0, z1) = (-d - 0.03, -d - 1.35);
     let (rw, r0, r1) = (hw + 0.55, -hh - 0.85, hh + 0.3);
     let paper = PAPER[(seed as usize / 3) % PAPER.len()];
-    b.mat(L_PAINTED, M_ROOM, room_col(paper, room), 0.0);
+    b.mat(L_CANVAS, M_ROOM, room_col(paper, room), 0.9);
     b.uv_scale = 0.9;
     b.quad(Vec3::new(-rw, r0, z1), Vec3::new(rw, r0, z1), Vec3::new(rw, r1, z1), Vec3::new(-rw, r1, z1));
     b.quad(Vec3::new(-rw, r0, z0), Vec3::new(-rw, r0, z1), Vec3::new(-rw, r1, z1), Vec3::new(-rw, r1, z0));
@@ -165,7 +180,7 @@ pub(crate) fn window(b: &mut MeshBuilder, wn: &Win, lod: usize, room: u8, seed: 
     b.mat(L_PLANKS, M_ROOM, room_col([0.4, 0.28, 0.2], room), 0.0);
     b.quad(Vec3::new(-rw, r0, z0), Vec3::new(rw, r0, z0), Vec3::new(rw, r0, z1), Vec3::new(-rw, r0, z1));
     // the inside of the outer wall, round the opening (it is what the eye meets when looking along the street)
-    b.mat(L_PAINTED, M_ROOM, room_col(paper, room), 0.0);
+    b.mat(L_CANVAS, M_ROOM, room_col(paper, room), 0.9);
     b.quad(Vec3::new(rw, r0, z0), Vec3::new(hw, r0, z0), Vec3::new(hw, r1, z0), Vec3::new(rw, r1, z0));
     b.quad(Vec3::new(-hw, r0, z0), Vec3::new(-rw, r0, z0), Vec3::new(-rw, r1, z0), Vec3::new(-hw, r1, z0));
     // curtains: none, a pair drawn back, net across the whole window, or a half curtain on a wire
@@ -490,7 +505,7 @@ pub(crate) fn slate_slope(b: &mut MeshBuilder, origin: Vec3, eu: Vec3, et: Vec3,
             if h01(hh) < 0.02 && c > 0 {
                 continue;
             }
-            let g = 0.8 + 0.14 * h01(hh.rotate_left(7)) + if h01(hh.rotate_left(13)) < 0.06 { 0.12 } else { 0.0 };
+            let g = 0.84 + 0.06 * h01(hh.rotate_left(7)) + if h01(hh.rotate_left(13)) < 0.04 { 0.07 } else { 0.0 };
             b.mat(L_SLATE, M_DEFAULT, rgb(g, g, g * 0.98), 0.0);
             let slip = if h01(hh.rotate_left(19)) < 0.06 { -0.12 } else { 0.0 };
             piece(b, xa + 0.004, xa + 1.126, t0 + slip, t1 + slip.min(0.0), 0.03, 0.006, Vec2::new(h01(hh) * 2.0, c as f32 * 0.7));
@@ -791,7 +806,7 @@ fn house(h: &House, lod: usize) -> ModelDesc {
 fn house_spec(id: u8) -> House {
     match id {
         T_HOUSE_A => House { half: HOUSE_A_HALF, wall: L_BRICK_RED, tint: rgb(0.92, 0.9, 0.88), uv: 0.5, trim: (L_BRICK_RED, rgb(0.72, 0.68, 0.66)), plinth: rgb(0.5, 0.5, 0.48), gable: false, bays: 7, doors: vec![0.0], balc: vec![1, 5], frame: rgb(0.86, 0.85, 0.8), surround: false, seed: 11 },
-        T_HOUSE_B => House { half: HOUSE_B_HALF, wall: L_PLASTER, tint: rgb(0.95, 0.93, 0.86), uv: 1.0 / 1.5, trim: (L_PLASTER_BRICK, rgb(0.92, 0.9, 0.84)), plinth: rgb(0.42, 0.4, 0.38), gable: true, bays: 8, doors: vec![-6.3, 6.3], balc: vec![], frame: rgb(0.84, 0.84, 0.8), surround: true, seed: 23 },
+        T_HOUSE_B => House { half: HOUSE_B_HALF, wall: L_PLASTER, tint: rgb(0.95, 0.93, 0.86), uv: 1.0 / 3.4, trim: (L_PLASTER_BRICK, rgb(0.92, 0.9, 0.84)), plinth: rgb(0.42, 0.4, 0.38), gable: true, bays: 8, doors: vec![-6.3, 6.3], balc: vec![], frame: rgb(0.84, 0.84, 0.8), surround: true, seed: 23 },
         _ => House { half: HOUSE_C_HALF, wall: L_BRICK, tint: rgb(1.0, 0.98, 0.94), uv: 0.5, trim: (L_BRICK_RED, rgb(0.8, 0.74, 0.7)), plinth: rgb(0.46, 0.45, 0.43), gable: true, bays: 6, doors: vec![0.0], balc: vec![1, 4], frame: rgb(0.4, 0.5, 0.56), surround: false, seed: 37 },
     }
 }

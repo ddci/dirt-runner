@@ -2,16 +2,16 @@
 
 # DIRT RUNNER
 
-**An off-road driving simulator set in a forest village, built from scratch in Rust on its own small engine.**
+**An off-road driving simulator set in a run-down forest town, built from scratch in Rust on its own small engine.**
 
-Heavy 6x6 truck · deformable mud · lived-in village · hardware ray tracing · no game engine
+Heavy 6x6 truck · deformable mud · a town and a village · hardware ray tracing · no game engine
 
 ![Rust](https://img.shields.io/badge/Rust-2021-b7410e?logo=rust&logoColor=white)
 ![wgpu](https://img.shields.io/badge/wgpu-30-4b6bfb)
 ![Metal · Vulkan · DX12](https://img.shields.io/badge/Metal%20%C2%B7%20Vulkan%20%C2%B7%20DX12-supported-2f855a)
 ![Code](https://img.shields.io/badge/code-~23k%20lines-555)
 
-<img src="docs/screenshots/hero.jpg" alt="The blue 6x6 truck with a trailer of hay bales on a village road" width="100%">
+<img src="docs/screenshots/hero.jpg" alt="The blue 6x6 truck on the main street of the town" width="100%">
 
 </div>
 
@@ -29,26 +29,26 @@ particles and the HUD font. The only large dependency is [wgpu](https://wgpu.rs)
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/street.jpg" alt="Looking up at the truck on the village street"></td>
+    <td width="50%"><img src="docs/screenshots/street.jpg" alt="Driving down the town street past a panel block and brick houses"></td>
     <td width="50%"><img src="docs/screenshots/van.jpg" alt="The forward-control 4x4 van"></td>
   </tr>
   <tr>
-    <td align="center"><sub>The village street at 15:36: power lines, cumulus and cirrus cloud</sub></td>
+    <td align="center"><sub>The town street: patched asphalt, heating mains, a five-storey panel block</sub></td>
     <td align="center"><sub>The second vehicle: a round forward-control 4x4 van (press <kbd>V</kbd>)</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/screenshots/night.jpg" alt="The village at night lit by street lamps"></td>
-    <td width="50%"><img src="docs/screenshots/depot.jpg" alt="The depot yard seen from the ground"></td>
+    <td width="50%"><img src="docs/screenshots/night.jpg" alt="The town at night lit by street lamps and windows"></td>
+    <td width="50%"><img src="docs/screenshots/mud.jpg" alt="The truck throwing mud in a forest rut"></td>
   </tr>
   <tr>
     <td align="center"><sub>Night: street lamps come on at dusk and windows light up</sub></td>
-    <td align="center"><sub>The depot yard: concrete blocks, barrels and a car under a tarp</sub></td>
+    <td align="center"><sub>Out of town: ruts that stay, lumps and sheets of mud off the tyres</sub></td>
   </tr>
 </table>
 
 <div align="center">
-<img src="docs/screenshots/yard.jpg" alt="The depot yard from above" width="100%">
-<sub>The depot yard from above. Around 300 scanned props of 34 kinds, all physical.</sub>
+<img src="docs/screenshots/truck.jpg" alt="The truck from behind: number plate, reflectors, stencilled tailboard" width="100%">
+<sub>A used truck: plates, stencils, bolts, weathered tyres with their maker's lettering, lamps of real glass.</sub>
 </div>
 
 ---

@@ -195,8 +195,8 @@ fn shade_mesh(in: VOut, front: bool, alpha: f32) -> vec4f {
         // ... and long strips where a trench was dug along the street and filled in
         let trench = step(0.55, vnoise(vec2f(m.x * 0.035, 3.0))) * (1.0 - smoothstep(0.0, 0.04, abs(m.y - 1.45 + (vnoise(vec2f(m.x * 0.3, 9.0)) - 0.5) * 0.12) - 0.55));
         let patchk = max(has * (1.0 - smoothstep(-0.02, 0.02, sdp)), trench);
-        let seam = has * (1.0 - smoothstep(0.012, 0.04, abs(sdp)));
-        var alb = mix(tex.rgb, old.rgb * 1.05, patchk * 0.85);
+        let seam = has * (1.0 - smoothstep(0.004, 0.022, abs(sdp))) * smoothstep(0.35, 0.6, vnoise(m * 2.3 + 7.0)) * 0.6;
+        var alb = mix(tex.rgb, old.rgb * 1.12, patchk * 0.7);
         var nn = mix(nt, old_n, patchk);
         // decades of oil, tar and weather
         alb *= (0.72 + 0.52 * fbm(m * 0.13 + 3.0)) * 0.66;
@@ -334,6 +334,8 @@ fn shade_mesh(in: VOut, front: bool, alpha: f32) -> vec4f {
         let folds = 0.62 + 0.38 * sin((in.wp.x + in.wp.z) * 46.0 + sin(in.wp.y * 3.0) * 1.5);
         let pool = 0.55 + 0.45 * saturate(1.0 - fract(in.wp.y * 0.6 + hue));
         emissive = (min(albedo, vec3f(0.3)) * 1.6 + vec3f(0.12)) * lampc * dark * lit * 1.7 * folds * pool;
+        // by day the window lights the room: brightest near the glass, and a net curtain glows with it
+        emissive += albedo * (G.amb_sky.rgb * 0.1 + G.amb_horizon.rgb * 0.1 + G.sun_color.rgb * 0.008);
         s.ao *= 0.55;
     } else if (model == M_RUBBER) {
         rough = max(rough, 0.75);
@@ -454,15 +456,17 @@ fn shade_mesh(in: VOut, front: bool, alpha: f32) -> vec4f {
         let hgt = q.y - base_height(q.xz);
         let along = q.x + q.z;
         let wall = step(abs(normalize(in.n).y), 0.5);
-        let blot = fbm(vec2f(along * 0.23, q.y * 0.31) + 5.0);
+        let blot = onoise(vec2f(along * 0.19, q.y * 0.26) + 5.0);
         if (layer == 48 || layer == 49) {
             // limewash and plaster fade: what was ochre is the colour of old paper now
             albedo = mix(vec3f(luma(albedo)), albedo, 0.5) * vec3f(0.9, 0.88, 0.8);
+            // (and its scars are shallow: the photograph's deep holes would repeat like a pattern)
+            albedo = mix(albedo, vec3f(0.36, 0.34, 0.29), 0.35);
         }
         // (a wall is never one tone from end to end: whole bays are darker with damp or paler with sun)
-        albedo *= 0.86 + 0.28 * fbm(vec2f(along * 0.045, q.y * 0.06) + 31.0);
-        albedo *= 0.8 + 0.42 * blot;
-        let streak = smoothstep(0.55, 0.95, vnoise(vec2f(along * 5.5, q.y * 0.35)) * 0.75 + blot * 0.35) * wall;
+        albedo *= 0.9 + 0.2 * onoise(vec2f(along * 0.05, q.y * 0.07) + 31.0);
+        albedo *= 0.86 + 0.28 * blot;
+        let streak = smoothstep(0.55, 0.95, onoise(vec2f(along * 4.1, q.y * 0.26)) * 0.8 + blot * 0.35) * wall;
         albedo *= 1.0 - 0.3 * streak;
         let foot = (1.0 - smoothstep(0.1, 1.5, hgt + (vnoise(vec2f(along * 1.7, 3.0)) - 0.5) * 0.9)) * wall;
         albedo = mix(albedo, albedo * vec3f(0.5, 0.52, 0.42), foot * 0.75);
@@ -472,12 +476,13 @@ fn shade_mesh(in: VOut, front: bool, alpha: f32) -> vec4f {
     // asbestos slate: grey lichen, yellow lichen, moss in the valleys of the waves, every sheet its own grey
     if (layer == 51 && vdist_m < 220.0) {
         let q = in.wp;
-        let blot = fbm(q.xz * 0.5 + q.yy * 0.8);
-        albedo *= 0.84 + 0.3 * blot;
-        let mossk = smoothstep(0.66, 0.86, fbm(q.xz * 1.1 + q.yy * 0.9 + 31.0)) * smoothstep(0.15, 0.6, n.y);
-        albedo = mix(albedo, vec3f(0.14, 0.17, 0.07), mossk * 0.45);
-        let lich = smoothstep(0.68, 0.8, vnoise(q.xz * 3.1 + q.yy * 2.3)) * (1.0 - mossk);
-        albedo = mix(albedo, vec3f(0.46, 0.42, 0.24), lich * 0.22);
+        let blot = onoise(q.xz * 0.4 + q.yy * 0.6);
+        albedo *= 0.9 + 0.18 * blot;
+        // moss gathers along the eaves and in the valleys, in soft drifts
+        let mossk = smoothstep(0.6, 0.85, onoise(q.xz * 0.8 + q.yy * 0.7 + 31.0)) * smoothstep(0.15, 0.6, n.y);
+        albedo = mix(albedo, vec3f(0.14, 0.17, 0.07), mossk * 0.3);
+        let lich = smoothstep(0.66, 0.8, onoise(q.xz * 2.6 + q.yy * 1.9)) * (1.0 - mossk);
+        albedo = mix(albedo, vec3f(0.46, 0.42, 0.24), lich * 0.14);
         rough = mix(rough, 0.96, mossk);
     }
 
@@ -742,7 +747,7 @@ fn fs_glass(in: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4f 
     }
     let ndv = max(dot(n, v), 0.02);
     // (a pane with the dark of a cab or a room behind it mirrors far more than bare glass in a laboratory)
-    let fres = 0.1 + 0.9 * pow(saturate(1.0 - ndv), 4.0);
+    let fres = 0.13 + 0.87 * pow(saturate(1.0 - ndv), 4.0);
     let aux = textureSampleLevel(aux_tex, samp_clamp, world_uv(in.wp.xz), 0.0);
     let r = reflect(-v, n);
     // panes mirror the real scene where the mirror pass traced it

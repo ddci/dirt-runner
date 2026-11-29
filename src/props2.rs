@@ -75,7 +75,7 @@ pub fn fence_panel(variant: u8) -> ModelDesc {
                 let cx = -hw + 0.12 + (i as f32 + 0.5) * cw;
                 let cy = 0.28 + 0.12 + (j as f32 + 0.5) * ch;
                 let z0 = side * t * 0.5;
-                let apex = Vec3::new(cx, cy, side * (t * 0.5 + 0.05));
+                let apex = Vec3::new(cx, cy, side * (t * 0.5 + 0.022));
                 let corners = [Vec3::new(cx - cw * 0.5, cy, z0), Vec3::new(cx, cy - ch * 0.5, z0), Vec3::new(cx + cw * 0.5, cy, z0), Vec3::new(cx, cy + ch * 0.5, z0)];
                 for k in 0..4 {
                     let (p, q) = (corners[k], corners[(k + 1) % 4]);
@@ -742,8 +742,9 @@ pub fn old_car(variant: u8) -> ModelDesc {
         for z in [-0.42f32, 0.42] {
             b.rbox(Vec3::new(x + s * 0.03, y0 + 0.45, z), Vec3::new(0.02, 0.06, 0.03), 0.012);
         }
-        b.mat(L_WHITE, M_DEFAULT, rgb(0.85, 0.85, 0.82), 0.5);
-        b.rbox(Vec3::new(x + s * 0.04, y0 + 0.43, 0.0), Vec3::new(0.004, 0.05, 0.2), 0.004);
+        b.mat(L_WHITE, M_DEFAULT, rgb(0.03, 0.03, 0.03), 0.5);
+        b.rbox(Vec3::new(x + s * 0.04, y0 + 0.43, 0.0), Vec3::new(0.004, 0.055, 0.185), 0.004);
+        b.decal(crate::texgen::decal::PLATE_CAR, Vec3::new(x + s * 0.0455, y0 + 0.43, 0.0), Vec3::new(0.0, 0.0, -s * 0.17), Vec3::new(0.0, 0.05, 0.0), 0.45);
     }
     let _ = TAU;
     opaque(b)
