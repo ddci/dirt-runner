@@ -572,7 +572,10 @@ impl DebrisModels {
             pumpkin,
             basin,
             tractor: r.add_model(&crate::props2::tractor()),
-            car: [r.add_model(&crate::props2::old_car(0)), r.add_model(&crate::props2::old_car(1)), r.add_model(&crate::props2::old_car(2))],
+            car: [0u8, 1, 2].map(|v| {
+                let (body, glass) = crate::car_mesh::saloon(v);
+                r.add_model_ex(&body, &glass).0
+            }),
             tarp,
             straps,
         }

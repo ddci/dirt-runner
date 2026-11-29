@@ -4,7 +4,7 @@ use crate::mesh::{Mesh, Vertex};
 use crate::terrain::{Terrain, DEF};
 use crate::world::{HM, SM, WORLD};
 use bytemuck::{Pod, Zeroable};
-use glam::{Mat4, Vec3, Vec4};
+use glam::{Mat4, Vec2, Vec3, Vec4};
 use wgpu::util::DeviceExt;
 
 pub const HDR_FMT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -115,9 +115,68 @@ pub struct Globals {
     pub prev_view_proj: [[f32; 4]; 4],
     /// the headlamps' own shadow map (layer 4 of the shadow array): view-projection from between the lamps
     pub lamp_vp: [[f32; 4]; 4],
-    /// the street lamps nearest the camera: position + reach, colour + strength (0 = unused, and by day)
-    pub pl_pos: [[f32; 4]; 8],
-    pub pl_col: [[f32; 4]; 8],
+    /// street lamps, all of them: x = 1 when any is lit, y = cells of the grid per metre
+    pub pl_info: [f32; 4],
+    /// position + reach, colour + strength (0 = out)
+    pub pl_pos: [[f32; 4]; PL_MAX],
+    pub pl_col: [[f32; 4]; PL_MAX],
+    /// which lamps reach each cell of a grid laid over the world: eight to a cell, a byte each, 255 = no more
+    pub pl_grid: [[u32; 4]; PL_GRID * PL_GRID / 2],
+}
+
+/// The most street lamps the world may hold, and the cells along a side of the grid they are sorted into.
+pub const PL_MAX: usize = 96;
+pub const PL_GRID: usize = 32;
+
+/// Every street lamp of the world, sorted once into a grid, so that a point on the ground is lit by the lamps
+/// that reach it however far it is from the camera, and the cost does not grow with the number of lamps.
+pub struct LampSet {
+    pub n: usize,
+    /// 1 when the lamps are lit at all
+    pub on: f32,
+    pub pos: [[f32; 4]; PL_MAX],
+    pub col: [[f32; 4]; PL_MAX],
+    pub grid: [[u32; 4]; PL_GRID * PL_GRID / 2],
+}
+
+impl LampSet {
+    pub fn empty() -> Box<LampSet> {
+        Box::new(LampSet { n: 0, on: 0.0, pos: [[0.0; 4]; PL_MAX], col: [[0.0; 4]; PL_MAX], grid: [[u32::MAX; 4]; PL_GRID * PL_GRID / 2] })
+    }
+    /// `lamps`: where each bulb hangs and its colour; `reach`: how far its light carries; `world`: side of the world.
+    pub fn build(lamps: &[(Vec3, [f32; 3])], reach: f32, world: f32) -> Box<LampSet> {
+        let mut s = Self::empty();
+        s.n = lamps.len().min(PL_MAX);
+        for (i, (p, c)) in lamps.iter().take(PL_MAX).enumerate() {
+            s.pos[i] = [p.x, p.y, p.z, reach];
+            s.col[i] = [c[0], c[1], c[2], 0.0];
+        }
+        let cell = world / PL_GRID as f32;
+        for cz in 0..PL_GRID {
+            for cx in 0..PL_GRID {
+                let lo = Vec2::new(cx as f32 * cell - world * 0.5, cz as f32 * cell - world * 0.5);
+                let mid = lo + Vec2::splat(cell * 0.5);
+                // the lamps whose pool touches this cell, the nearest to its middle first
+                let mut hit: Vec<(f32, usize)> = (0..s.n)
+                    .filter_map(|i| {
+                        let p = Vec2::new(s.pos[i][0], s.pos[i][2]);
+                        let q = p.clamp(lo, lo + Vec2::splat(cell));
+                        ((p - q).length() < reach).then(|| ((p - mid).length(), i))
+                    })
+                    .collect();
+                hit.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let mut words = [u32::MAX; 2];
+                for (k, (_, i)) in hit.iter().take(8).enumerate() {
+                    let sh = (k % 4) * 8;
+                    words[k / 4] = (words[k / 4] & !(255 << sh)) | ((*i as u32) << sh);
+                }
+                let ci = cz * PL_GRID + cx;
+                s.grid[ci / 2][(ci % 2) * 2] = words[0];
+                s.grid[ci / 2][(ci % 2) * 2 + 1] = words[1];
+            }
+        }
+        s
+    }
 }
 
 #[repr(C)]
@@ -131,8 +190,6 @@ struct PassU {
 /// Per-frame dynamic state the game hands to the renderer.
 #[derive(Clone, Copy, Default)]
 pub struct FrameExtras {
-    pub pl_pos: [[f32; 4]; 8],
-    pub pl_col: [[f32; 4]; 8],
     pub lamp_pos: [[f32; 4]; 2],
     pub lamp_dir: [[f32; 4]; 2],
     pub brake: f32,
@@ -396,6 +453,7 @@ pub struct Renderer {
     shadow_samp: wgpu::Sampler,
     deform_tex: wgpu::Texture,
     ripple_tex: wgpu::Texture,
+    lamp_tex: wgpu::Texture,
     deform_mips: Vec<Vec<i16>>,
     models: Vec<GpuModel>,
     inst_buf: wgpu::Buffer,
@@ -410,6 +468,8 @@ pub struct Renderer {
     p: Pipelines,
     pub extra: crate::render_fx::Fx,
     pub globals: Globals,
+    /// the street lamps (set once by the game; strengths change as lamps flicker and fall)
+    pub lamps: Box<LampSet>,
     pub dbg: String,
     /// hardware ray tracing, where the GPU offers it
     pub rt: Option<crate::rt::Rt>,
@@ -597,7 +657,7 @@ impl Renderer {
         let d2a = wgpu::TextureViewDimension::D2Array;
         let bgl_frame = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("frame"),
-            entries: &[ub(0), ub(1), tex_entry(2, d2a, true), tex_entry(3, d2a, true), samp(4), samp(5), tex_entry(6, d2, true), tex_entry(7, d2, true), tex_entry(8, d2, true), tex_entry(9, d2, true), tex_entry(10, d2, true), tex_entry(11, d2, true), tex_entry(12, d2, true)],
+            entries: &[ub(0), ub(1), tex_entry(2, d2a, true), tex_entry(3, d2a, true), samp(4), samp(5), tex_entry(6, d2, true), tex_entry(7, d2, true), tex_entry(8, d2, true), tex_entry(9, d2, true), tex_entry(10, d2, true), tex_entry(11, d2, true), tex_entry(12, d2, true), tex_entry(13, d2, true)],
         });
         let mut light_entries = vec![
             wgpu::BindGroupLayoutEntry { binding: 0, visibility: wgpu::ShaderStages::VERTEX_FRAGMENT, ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: d2a, multisampled: false }, count: None },
@@ -672,6 +732,24 @@ impl Renderer {
             wgpu::Extent3d { width: rn, height: rn, depth_or_array_layers: 1 },
         );
         let ripple_view = ripple_tex.create_view(&Default::default());
+        // the light of the street lamps on the ground, baked (the game fills it in)
+        let lamp_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("lamp light"),
+            size: wgpu::Extent3d { width: HM as u32, height: HM as u32, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo { texture: &lamp_tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            &vec![0u8; HM * HM * 4],
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(HM as u32 * 4), rows_per_image: Some(HM as u32) },
+            wgpu::Extent3d { width: HM as u32, height: HM as u32, depth_or_array_layers: 1 },
+        );
+        let lamp_view = lamp_tex.create_view(&Default::default());
         let water_data: Vec<[f32; 4]> = (0..HM * HM).map(|i| [w_.water_rel[i], w_.flow[i][0], w_.flow[i][1], 0.0]).collect();
         let water_view = upload2d("water", HM as u32, wgpu::TextureFormat::Rgba32Float, bytemuck::cast_slice(&water_data), 16);
         let deform_tex = device.create_texture(&wgpu::TextureDescriptor {
@@ -757,6 +835,7 @@ impl Renderer {
                         wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(&water_view) },
                         wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::TextureView(&detail_view) },
                         wgpu::BindGroupEntry { binding: 12, resource: wgpu::BindingResource::TextureView(&ripple_view) },
+                        wgpu::BindGroupEntry { binding: 13, resource: wgpu::BindingResource::TextureView(&lamp_view) },
                     ],
                 })
             })
@@ -930,6 +1009,7 @@ impl Renderer {
             shadow_samp,
             deform_tex,
             ripple_tex,
+            lamp_tex,
             deform_mips,
             models: Vec::new(),
             inst_buf,
@@ -944,6 +1024,7 @@ impl Renderer {
             p,
             extra,
             globals: Globals::zeroed(),
+            lamps: LampSet::empty(),
             dbg: std::env::var("DIRT_DBG").unwrap_or_default(),
             rt,
             rt_pipes,
@@ -1128,6 +1209,15 @@ impl Renderer {
     }
 
     /// Upload modified parts of the deformation map (and its mip chain).
+    /// Replace a rectangle of the baked lamp light (texels of the height map; `data` is RGBA8, row by row).
+    pub fn upload_lamp_light(&self, x: u32, y: u32, w: u32, h: u32, data: &[u8]) {
+        self.queue.write_texture(
+            wgpu::TexelCopyTextureInfo { texture: &self.lamp_tex, mip_level: 0, origin: wgpu::Origin3d { x, y, z: 0 }, aspect: wgpu::TextureAspect::All },
+            data,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(h) },
+            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        );
+    }
     /// Send the latest state of the interactive water surface to the GPU.
     pub fn upload_ripple(&mut self, ripple: &mut crate::ripple::Ripple) {
         if !ripple.upload {
@@ -1233,8 +1323,10 @@ impl Renderer {
             debug: [self.debug_view as f32, (self.rt_frame % 256) as f32, if self.rt.as_ref().map_or(true, |r| r.dbg.contains('r') || !r.mirrors) { 1.0 } else { 0.0 }, if self.rt.as_ref().map_or(false, |r| r.mode == 1) { 1.0 } else { 0.0 }],
             prev_view_proj: self.prev_vp.to_cols_array_2d(),
             lamp_vp: lamp_vp.to_cols_array_2d(),
-            pl_pos: ex.pl_pos,
-            pl_col: ex.pl_col,
+            pl_info: [if self.lamps.n > 0 { self.lamps.on } else { 0.0 }, PL_GRID as f32 / crate::world::WORLD, 0.0, 0.0],
+            pl_pos: self.lamps.pos,
+            pl_col: self.lamps.col,
+            pl_grid: self.lamps.grid,
         };
         self.globals = g;
         self.queue.write_buffer(&self.globals_buf, 0, bytemuck::bytes_of(&g));

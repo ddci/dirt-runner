@@ -2,11 +2,13 @@
 #![allow(dead_code)]
 mod audio;
 mod camera;
+mod car_mesh;
 mod debris;
 mod env;
 mod game;
 mod glow;
 mod hud;
+mod lampmap;
 mod mesh;
 mod npc;
 mod particles;

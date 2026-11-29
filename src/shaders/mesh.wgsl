@@ -856,6 +856,7 @@ fn shade_mesh(in: VOut, front: bool, alpha: f32) -> vec4f {
     s.albedo = albedo;
     s.n = n;
     s.rough = clamp(rough, 0.03, 1.0);
+    lamp_self = step(0.5, in.fade.w);
     var col = shade(s, in.wp, in.pos.xy) + emissive;
     return vec4f(col, alpha);
 }

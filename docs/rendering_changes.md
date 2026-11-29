@@ -229,3 +229,31 @@ night lighting, distant lights, wet weather, dirt layers), one listing defects, 
 real-world details that were missing. Still open from them: alpha-tested foliage shows a dither halo against
 a bright sky; far broadleaf crowns are still blobs; downpipes end in the ground with no stain; walls are
 evenly dirty; no litter, drain grilles or manhole lettering; mud on the mud flaps is an even speckle.
+
+## Sixth pass: street lamps that are lit as far as they can be seen, a proper parked saloon
+
+Checked on the M4 Pro in headless screenshots and headless benchmarks (1920x1080, high, in the town street).
+
+Street lamps used to light the ground only from the eight nearest the camera, so a pool of light switched on in
+front of the vehicle as it drove. Now every lamp lights the ground at any distance, by three means that each
+do what they are cheapest at:
+
+| Part | What it does | Cost |
+|---|---|---|
+| Lamp grid | All lamps (23 now, room for 96) are sorted once into a 32 x 32 grid over the world, eight to a cell. A pixel looks up its cell and works out only the lamps that reach it, in full, with highlights on wet and polished surfaces. Used within 60 m of the camera, faded out by 95 m | Independent of the number of lamps |
+| Baked lamp light | A 1024 x 1024 map of the ground, baked when the world is built (about 50 ms): the light of all lamps on level ground, and how much of it buildings and fences let through. Far pixels take their lamplight from it with one look-up; near pixels use it as the lamps' shadows; the mist takes its glow under the lamps from it. Re-baked locally when a lamp is knocked down | One texture fetch |
+| Vehicle shadow | The vehicle moves, so it cannot be baked: a short march past the box of its body towards each lamp gives it a soft shadow under every lamp | Only near the vehicle |
+
+Rough, dull surfaces (brick, plaster, dry ground) take lamplight as plain matt surfaces and skip the highlight.
+Measured at night: 34.2 ms a frame with the lamps, 32.6 ms with them put out (`DIRT_DBG=L`), so all of the
+above costs about 1.6 ms; the first working version cost 3.2 ms. By day the same view takes 31.1 ms.
+
+Not done: lamp shadows from trees and from other moving things (the trailer, loose objects); a fence panel
+that is knocked down keeps its baked shadow; the lamps do not flicker in the far, baked zone.
+
+The parked car was a rounded box with a box on top. It is now a small saloon of the 1960s skinned over
+sections along its length (`src/car_mesh.rs`): wheel openings cut into the body, a fin on each rear wing,
+bowed screens of real glass in rubber, thin pillars, an interior (seats, dash, steering wheel), chrome bumpers
+with overriders, mouldings, door handles, a mirror, an aerial, number plates, lettered tyres, a few dents.
+Three variants: two round lamps and upright tail lamps; square lamps and tail lamps on their side; four lamps
+and a roof rack. It carries no real maker's name or badge.

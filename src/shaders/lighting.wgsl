@@ -308,6 +308,94 @@ fn sun_contact(wp: vec3f, n: vec3f, frag_xy: vec2f, vdist: f32) -> f32 {
 }
 
 // Full shading of an opaque surface point.
+// ---- street lamps
+// Three ways of lighting, each where it is worth its cost. Near the camera every lamp that reaches the point is
+// worked out in full (found through a grid over the world, so the number of lamps in the world does not matter),
+// with its gleam on wet and polished things. Far off the same light comes ready-made from a map of the ground,
+// baked when the world is built: one look-up, however many lamps. The map also holds the shadows that buildings
+// and fences throw in lamplight, which the near lamps borrow. The vehicle, which moves, throws its own.
+
+/// 1 where the surface being shaded belongs to the vehicle (it does not shadow itself from the lamps).
+var<private> lamp_self: f32 = 0.0;
+
+/// The shadow of the vehicle in the light of a lamp: a march towards the lamp past the box of its body.
+fn veh_lamp_shadow(wp: vec3f, l: vec3f, dist: f32) -> f32 {
+    let rel = wp - (G.veh_pos.xyz + vec3f(0.0, 0.25, 0.0));
+    if (dot(rel, rel) > 400.0 || lamp_self > 0.5) { return 1.0; }
+    // (most rays to a lamp pass nowhere near the vehicle: those are let through at once)
+    let tc = -dot(rel, l);
+    let miss = rel + l * max(tc, 0.0);
+    if (tc < -3.6 || dot(miss, miss) > 13.0) { return 1.0; }
+    let f = normalize(G.lamp_dir[0].xz + vec2f(1e-5));
+    let van = step(0.5, G.veh_wade.z);
+    let half = vec3f(mix(3.15, 2.2, van), 0.95, mix(1.1, 0.95, van));
+    let off = mix(-0.35, 0.0, van);
+    var sh = 1.0;
+    var t = 0.25;
+    for (var i = 0; i < 7; i++) {
+        let p = rel + l * t;
+        let q = abs(vec3f(dot(p.xz, f) - off, p.y, dot(p.xz, vec2f(-f.y, f.x)))) - half;
+        let sd = length(max(q, vec3f(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0);
+        sh = min(sh, saturate(sd * 5.0 / t + 0.5 * sd));
+        t += max(sd, 0.25);
+        if (t > dist || sh <= 0.0) { break; }
+    }
+    return sh;
+}
+
+fn street_lamps(s: Surf, wp: vec3f, v: vec3f) -> vec3f {
+    let dusk = G.pl_info.x;
+    if (dusk <= 0.0) { return vec3f(0.0); }
+    let ids = lamp_cell(wp.xz);
+    if ((ids.x & 255u) == 255u) { return vec3f(0.0); }
+    // (a wall is looked up a step out from its face, so that it does not stand in its own shadow)
+    let baked = textureSampleLevel(lamp_tex, samp_clamp, world_uv(wp.xz + s.n.xz * 0.6), 0.0);
+    let far = smoothstep(60.0, 95.0, distance(wp, G.cam_pos.xyz));
+    var col = vec3f(0.0);
+    if (far > 0.0) {
+        // the map holds the light falling on level ground; what stands upright takes rather less of it,
+        // and what is above the lamps none
+        let e = baked.rgb * baked.rgb * 8.0;
+        let hgt = wp.y - base_height(wp.xz);
+        let k = mix(0.5, 1.0, saturate(s.n.y)) * (1.0 - smoothstep(5.0, 9.0, hgt));
+        col += s.albedo * (1.0 - s.metal) * e * (k * dusk * far / PI);
+    }
+    if (far < 1.0) {
+        var acc = vec3f(0.0);
+        let ss = Surf(s.albedo, s.n, s.rough, s.metal, 1.0, 1.0, s.translucency * 0.5, 0.0);
+        // (what is rough and dull throws no highlight worth working out: brick, plaster, dry ground take the
+        // light as plain matt surfaces; wet asphalt, paint, glass and metal get the whole of it)
+        let plain = s.rough > 0.72 && s.metal < 0.5 && s.translucency <= 0.0;
+        for (var i = 0u; i < 8u; i++) {
+            let word = select(ids.x, ids.y, i >= 4u);
+            let id = (word >> ((i & 3u) * 8u)) & 255u;
+            if (id == 255u) { break; }
+            let c = G.pl_col[id];
+            if (c.w <= 0.0) { continue; }
+            let d = G.pl_pos[id].xyz - wp;
+            let d2 = dot(d, d);
+            let rr = G.pl_pos[id].w * G.pl_pos[id].w;
+            if (d2 > rr) { continue; }
+            let fall = 1.0 - d2 / rr;
+            let inv = inverseSqrt(max(d2, 1e-4));
+            let l = d * inv;
+            // (a wide pool: the light of a lamp on a mast reaches the far kerb and the foot of the next lamp)
+            var power = c.w * dusk * fall * fall / (1.0 + d2 * 0.045);
+            // (the faint outer edge of a pool is not worth a highlight)
+            if (power < 0.012) { continue; }
+            power *= veh_lamp_shadow(wp, l, d2 * inv);
+            if (plain) {
+                acc += c.rgb * (power * saturate(dot(s.n, l)));
+            } else {
+                acc += direct_brdf(ss, v, l, c.rgb * power);
+            }
+        }
+        if (plain) { acc *= s.albedo / PI; }
+        col += acc * (baked.a * (1.0 - far));
+    }
+    return col;
+}
+
 fn shade(s_in: Surf, wp: vec3f, frag_xy: vec2f) -> vec3f {
     // where the normal changes faster than the pixels can follow (leaf noise, fine normal maps, thin
     // edges) the highlight is spread out instead of landing whole on one pixel in one frame
@@ -415,19 +503,7 @@ fn shade(s_in: Surf, wp: vec3f, frag_xy: vec2f) -> vec3f {
         }
     }
     col += headlights(s, wp, v);
-    // street lamps (nearest first; the list ends at the first unused entry)
-    for (var i = 0; i < 8; i++) {
-        let c = G.pl_col[i];
-        if (c.w <= 0.0) { break; }
-        let d = G.pl_pos[i].xyz - wp;
-        let d2 = dot(d, d);
-        let rr = G.pl_pos[i].w * G.pl_pos[i].w;
-        if (d2 > rr) { continue; }
-        let fall = 1.0 - d2 / rr;
-        let ss = Surf(s.albedo, s.n, s.rough, s.metal, 1.0, 1.0, s.translucency * 0.5, 0.0);
-        // (a wide pool: the light of a lamp on a mast reaches the far kerb and the foot of the next lamp)
-        col += direct_brdf(ss, v, d * inverseSqrt(max(d2, 1e-4)), c.rgb * (c.w * fall * fall / (1.0 + d2 * 0.045)));
-    }
+    col += street_lamps(s, wp, v);
     // nothing that is not a number may reach the picture: one such pixel is a white flash, and the
     // bloom spreads it into a halo
     if (!(col.x >= 0.0 && col.y >= 0.0 && col.z >= 0.0)) { col = vec3f(0.0); }

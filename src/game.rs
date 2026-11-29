@@ -92,6 +92,8 @@ pub struct Game {
     /// lights far beyond the edge of the map: a settlement, a mast (position, colour, size, power)
     far_lights: Vec<(Vec3, [f32; 3], f32, f32)>,
     glow_tmp: Vec<(Vec3, [f32; 3], f32, f32)>,
+    /// which street lamps still stand (the baked light is made again round one that falls)
+    lamp_alive: Vec<bool>,
     trailer_models: crate::trailer::TrailerModels,
     pub ripple: crate::ripple::Ripple,
     wet_prev: [f32; 8],
@@ -147,6 +149,9 @@ impl Mission {
 }
 
 const MENU: [&str; 7] = ["RESUME", "RECOVER VEHICLE", "RETURN TO VILLAGE", "TIME OF DAY", "TOGGLE GRASS", "RENDER SCALE", "QUIT"];
+
+/// How far the light of a street lamp carries, metres.
+const LAMP_REACH: f32 = 32.0;
 
 impl Game {
     pub fn new(r: &mut Renderer, terrain: Terrain, hour: f32) -> Game {
@@ -204,6 +209,29 @@ impl Game {
                 v.push((Vec3::new(m.x, base + 22.0 + k as f32 * 24.0, m.y), [1.0, 0.07, 0.03], 0.6, 5.0));
             }
             v
+        };
+        // the street lamps: sorted into the grid the shaders find them through, and their light on the ground baked
+        let lamp_alive = {
+            let w = &terrain.world;
+            // some burn the orange of sodium, some an older, greener white
+            let lamps: Vec<(Vec3, [f32; 3])> = w
+                .lamps
+                .iter()
+                .map(|l| {
+                    let warm = ((l.0.x * 0.37 + l.0.z * 0.91).sin() * 43758.5).fract().abs() > 0.35;
+                    (l.0, if warm { [1.0, 0.6, 0.27] } else { [1.0, 0.7, 0.42] })
+                })
+                .collect();
+            r.lamps = crate::render::LampSet::build(&lamps, LAMP_REACH, crate::world::WORLD);
+            let alive = vec![true; lamps.len()];
+            let t0 = std::time::Instant::now();
+            let hm = crate::world::HM;
+            let map = crate::lampmap::bake(&r.lamps, &alive, &w.height, &w.boxes, [0, 0, hm, hm]);
+            r.upload_lamp_light(0, 0, hm as u32, hm as u32, &map);
+            if std::env::var("DIRT_STATS").is_ok() {
+                println!("street lamps: {} (room for {}), light baked in {:.0} ms", lamps.len(), crate::render::PL_MAX, t0.elapsed().as_secs_f32() * 1000.0);
+            }
+            alive
         };
         // the trailer waits just behind the truck, uncoupled
         let mut trailer = crate::trailer::Trailer::new(Vec3::ZERO, 0.0);
@@ -266,6 +294,7 @@ impl Game {
             clod_models,
             far_lights,
             glow_tmp: Vec::new(),
+            lamp_alive,
             trailer_models,
             ripple: crate::ripple::Ripple::new(),
             wet_prev: [0.0; 8],
@@ -884,35 +913,33 @@ impl Game {
         let on = if self.veh.headlights { 1.0 } else { 0.0 };
         let inten = on * 26.0;
         let v = &self.veh;
-        // street lamps come on at dusk: the eight nearest that still stand light the ground, every one shows as glare
-        let (mut pl_pos, mut pl_col) = ([[0.0f32; 4]; 8], [[0.0f32; 4]; 8]);
+        // street lamps come on at dusk. Every one that still stands lights the ground, near and far, and shows as glare.
         let dusk = smoothstep(0.12, 0.45, self.env.night);
         self.glow_tmp.clear();
-        if dusk > 0.0 {
+        // (DIRT_DBG=L puts the street lamps out, to measure what they cost)
+        r.lamps.on = if r.dbg.contains('L') { 0.0 } else { dusk };
+        {
             let w = &self.terrain.world;
-            let cam = self.camera.pos;
-            // some burn the orange of sodium, some an older, greener white
-            let colour = |p: Vec3| -> [f32; 3] {
-                let warm = ((p.x * 0.37 + p.z * 0.91).sin() * 43758.5).fract().abs() > 0.35;
-                if warm { [1.0, 0.6, 0.27] } else { [1.0, 0.7, 0.42] }
-            };
-            let mut near: Vec<(f32, Vec3)> = Vec::new();
-            for l in w.lamps.iter().filter(|l| w.cyls[l.1 as usize].r > 0.0) {
-                let d = (l.0 - cam).length();
-                if d < 110.0 {
-                    near.push((d, l.0));
+            for (i, l) in w.lamps.iter().enumerate().take(r.lamps.n) {
+                let alive = w.cyls[l.1 as usize].r > 0.0;
+                if alive != self.lamp_alive[i] {
+                    // a lamp has gone down: the light round where it stood is made again without it
+                    self.lamp_alive[i] = alive;
+                    let rc = crate::lampmap::rect_of(l.0, LAMP_REACH);
+                    let map = crate::lampmap::bake(&r.lamps, &self.lamp_alive, &w.height, &w.boxes, rc);
+                    r.upload_lamp_light(rc[0] as u32, rc[1] as u32, (rc[2] - rc[0]) as u32, (rc[3] - rc[1]) as u32, &map);
                 }
                 // a tired lamp flickers
                 let h = ((l.0.x * 1.7 + l.0.z * 2.3).sin() * 9631.7).fract().abs();
                 let flick = if h > 0.86 { 0.55 + 0.45 * ((self.time * 23.0 + h * 50.0).sin() * (self.time * 7.1).sin()).abs() } else { 1.0 };
-                self.glow_tmp.push((l.0, colour(l.0), 0.85, 3.2 * dusk * flick));
+                r.lamps.col[i][3] = if alive { crate::lampmap::POWER * flick } else { 0.0 };
+                if alive && dusk > 0.0 {
+                    let c = r.lamps.col[i];
+                    self.glow_tmp.push((l.0, [c[0], c[1], c[2]], 0.85, 3.2 * dusk * flick));
+                }
             }
-            near.sort_by(|a, b| a.0.total_cmp(&b.0));
-            for (i, (_, p)) in near.iter().take(8).enumerate() {
-                let c = colour(*p);
-                pl_pos[i] = [p.x, p.y, p.z, 32.0];
-                pl_col[i] = [c[0], c[1], c[2], 10.0 * dusk];
-            }
+        }
+        if dusk > 0.0 {
             for (i, l) in self.far_lights.iter().enumerate() {
                 // the top lamp of the mast winks
                 let wink = if i + 1 == self.far_lights.len() { (self.time * 2.6).sin().max(0.0).powi(4) } else { 1.0 };
@@ -950,8 +977,6 @@ impl Game {
         let n_glow = self.glow_tmp.len();
         crate::particles::Particles::glows(&mut self.pinst, &self.glow_tmp);
         let ex = FrameExtras {
-            pl_pos,
-            pl_col,
             lamp_pos: [[lamps[0].x, lamps[0].y, lamps[0].z, if v.lamp_ok[0] { inten } else { 0.0 }], [lamps[1].x, lamps[1].y, lamps[1].z, if v.lamp_ok[1] { inten } else { 0.0 }]],
             lamp_dir: [[ldir.x, ldir.y, ldir.z, 0.80], [ldir.x, ldir.y, ldir.z, 0.80]],
             brake: if v.brake_out > 0.05 && !v.reversing || (v.reversing && v.throttle_out > 0.05) { 1.0 } else { 0.0 },
@@ -1210,8 +1235,8 @@ impl Game {
             }
             if self.intro < 7.0 {
                 let a = (saturate(self.intro / 1.0) * saturate((7.0 - self.intro) / 1.5) * 255.0) as u8;
-                hud.text_center(wf * 0.5, hf * 0.2, 64.0 * s, [240, 238, 230, a], "ТАЙГА");
-                hud.text_center(wf * 0.5, hf * 0.2 + 84.0 * s, 13.0 * s, [240, 238, 230, (a as f32 * 0.8) as u8], "P R O J E C T   T A I G A   -   O F F - R O A D   P R O T O T Y P E");
+                hud.text_center(wf * 0.5, hf * 0.2, 64.0 * s, [240, 238, 230, a], "DIRT RUNNER");
+                hud.text_center(wf * 0.5, hf * 0.2 + 84.0 * s, 13.0 * s, [240, 238, 230, (a as f32 * 0.8) as u8], "A N   O F F - R O A D   D R I V I N G   S I M U L A T O R");
             }
             if self.show_help {
                 let lines = [
@@ -1244,8 +1269,8 @@ impl Game {
         } else {
             // ---------------- pause menu
             hud.rect(0.0, 0.0, wf, hf, [6, 8, 6, 150]);
-            hud.text_center(wf * 0.5, hf * 0.16, 84.0 * s, WHITE, "ТАЙГА");
-            hud.text_center(wf * 0.5, hf * 0.16 + 108.0 * s, 13.0 * s, DIM, "P R O J E C T   T A I G A");
+            hud.text_center(wf * 0.5, hf * 0.16, 84.0 * s, WHITE, "DIRT RUNNER");
+            hud.text_center(wf * 0.5, hf * 0.16 + 108.0 * s, 13.0 * s, DIM, "O F F - R O A D   D R I V I N G   S I M U L A T O R");
             let y0 = hf * 0.42;
             for (i, item) in MENU.iter().enumerate() {
                 let sel = i == self.menu_sel;

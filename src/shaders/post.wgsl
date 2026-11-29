@@ -144,17 +144,15 @@ fn fs_fog(in: VOut) -> @location(0) vec4f {
                 hl += vec3f(1.0, 0.88, 0.66) * G.lamp_pos[k].w * smoothstep(G.lamp_dir[k].w, 0.985, cone) / (1.0 + dd * 0.07);
             }
         }
-        // a street lamp lights the mist round it: each stands in its own soft ball of light
-        for (var k = 0; k < 4; k++) {
-            let c = G.pl_col[k];
-            if (c.w <= 0.0) { break; }
-            let d = G.pl_pos[k].xyz - p;
-            let d2 = dot(d, d);
-            let rr = G.pl_pos[k].w * G.pl_pos[k].w;
-            if (d2 < rr) {
-                let fall = 1.0 - d2 / rr;
-                // (a wide dim halo and a bright heart: the glow hangs in the haze well beyond the pool on the ground)
-                L += T * (1.0 - tr) * c.rgb * (c.w * fall * fall * (1.0 / (1.0 + d2 * 0.3) + 0.22 / (1.0 + d2 * 0.02))) * 0.085;
+        // street lamps light the mist under them. The light comes from the baked map of the ground (one look-up
+        // a step, whatever the number of lamps, and no glow leaks through a house); it is strongest at the
+        // height the lamps hang and gone above them. The bright heart round each bulb is its glare.
+        if (G.pl_info.x > 0.0) {
+            let e = textureSampleLevel(lamp_tex, samp_clamp, world_uv(p.xz), 0.0).rgb;
+            if (e.r > 0.004) {
+                let hgt = p.y - base_height(p.xz);
+                let prof = mix(0.05, 0.13, saturate(hgt / 6.0)) * (1.0 - smoothstep(6.5, 10.0, hgt));
+                L += T * (1.0 - tr) * e * e * (8.0 * prof * G.pl_info.x);
             }
         }
         // (the beams are cut by whatever stands in them: trunks throw dark bars through the lit mist)

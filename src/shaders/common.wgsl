@@ -31,8 +31,10 @@ struct Globals {
     debug: vec4f,        // x = debug view, y = frame counter for the ray tracing noise, z = 1 no reflection rays, w = 1 foliage shadows from the shadow maps
     prev_view_proj: mat4x4f,
     lamp_vp: mat4x4f,
-    pl_pos: array<vec4f, 8>,
-    pl_col: array<vec4f, 8>,
+    pl_info: vec4f,      // street lamps: x = how far lit (0 by day), y = grid cells per metre
+    pl_pos: array<vec4f, 96>,    // xyz, w = reach
+    pl_col: array<vec4f, 96>,    // rgb, w = strength (0 = out)
+    pl_grid: array<vec4u, 512>,  // 32 x 32 cells, two to a vector: eight lamp numbers to a cell, a byte each, 255 = no more
 };
 struct Pass {
     view_proj: mat4x4f,
@@ -53,6 +55,7 @@ struct Pass {
 @group(0) @binding(10) var water_tex: texture_2d<f32>;
 @group(0) @binding(11) var detail_tex: texture_2d<f32>;
 @group(0) @binding(12) var ripple_tex: texture_2d<f32>;
+@group(0) @binding(13) var lamp_tex: texture_2d<f32>;
 
 const WORLD: f32 = 400.0;
 const HALF: f32 = 200.0;
@@ -61,6 +64,15 @@ const HM_TEXEL: f32 = 0.390625;      // 400 / 1024
 const DEF_TEXEL: f32 = 0.048828125;  // 400 / 8192
 const PI: f32 = 3.14159265;
 
+/// The street lamps that reach the cell of the ground `xz` lies in: eight numbers, a byte each, 255 ends the list.
+fn lamp_cell(xz: vec2f) -> vec2u {
+    let c = vec2i(floor((xz + HALF) * G.pl_info.y));
+    if (c.x < 0 || c.y < 0 || c.x >= 32 || c.y >= 32) { return vec2u(0xffffffffu); }
+    let ci = c.y * 32 + c.x;
+    let g = G.pl_grid[ci >> 1];
+    if ((ci & 1) == 1) { return g.zw; }
+    return g.xy;
+}
 fn world_uv(xz: vec2f) -> vec2f {
     return xz / WORLD + 0.5;
 }
