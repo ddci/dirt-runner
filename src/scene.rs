@@ -844,6 +844,10 @@ impl Scene {
                 self.buckets[0][d.model].push(d.inst);
             }
             for c in 0..3 {
+                // (a closed cabin adds nothing to the shadow of the body around it, except on itself, close up)
+                if c > 0 && d.inst.extra[3] < -0.5 {
+                    continue;
+                }
                 if views.casc_update[c] && views.in_cascade(c, d.center, d.radius) {
                     self.buckets[c + 1][d.model].push(d.inst);
                 }
