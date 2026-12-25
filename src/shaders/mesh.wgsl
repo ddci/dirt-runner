@@ -68,7 +68,8 @@ fn vs(v: VIn) -> VOut {
     o.tint = v.tint;
     o.lp = v.pos;
     o.fade = v.extra;
-    o.dry = 0.0;
+    // (the cabin of a closed car is drawn as a model of its own)
+    o.dry = select(0.0, 1.0, v.extra.w < -0.5);
     if (v.extra.w > 0.5 && v.extra.w < 1.5 && G.veh_wade.z < 0.5) {
         // (the truck only) under the cab's roof and behind its glass nothing gets wet: everything well inside the cab's
         // box, and at its walls whatever faces inwards
@@ -270,7 +271,7 @@ fn shade_mesh(in: VOut, front: bool, alpha: f32) -> vec4f {
     let vdist_m = distance(G.cam_pos.xyz, in.wp);
     if (model == M_METAL) {
         s.metal = 1.0;
-        if (rough < 0.11 && rough > 0.03 && in.fade.w > 0.5) {
+        if (rough < 0.11 && rough > 0.03 && in.fade.w > 0.5 && G.veh_wade.z < 1.5) {
             // plating that has seen years of washing with a dirty rag: fine scratches all one way, a little
             // pitting, bloom in the hollows. Still a mirror, but one with a history.
             let q = in.lp * 90.0;
@@ -526,7 +527,7 @@ fn shade_mesh(in: VOut, front: bool, alpha: f32) -> vec4f {
     }
 
     // a working truck's paint: sun-faded on top, chipped to primer and rust along edges and sills
-    if (in.fade.w > 0.5 && in.fade.w < 1.5 && model == M_PAINT && vdist_m < 45.0) {
+    if (in.fade.w > 0.5 && in.fade.w < 1.5 && model == M_PAINT && vdist_m < 45.0 && G.veh_wade.z < 1.5) {
         let q = in.lp;
         let vanf = step(0.5, G.veh_wade.z);
         // (the van sits lower: its rust keeps to the sills and the arches)
@@ -708,13 +709,14 @@ fn shade_mesh(in: VOut, front: bool, alpha: f32) -> vec4f {
             // pointing away from the wheel; what the road throws up cakes the sills and the belly. Higher
             // up there is only spatter, thinning out to nothing.
             let vanf = step(0.5, G.veh_wade.z);
-            let wr = mix(0.64, 0.43, vanf);
-            let wy = mix(0.0, -0.03, vanf);
+            let car = step(1.5, G.veh_wade.z);
+            let wr = mix(mix(0.64, 0.43, vanf), 0.3625, car);
+            let wy = mix(0.0, -0.03, vanf) * (1.0 - car);
             var arch = 0.0;
             var fan = 0.0;
             var streak = 0.0;
             for (var a = 0; a < 3; a++) {
-                let ax = mix(array<f32, 3>(2.30, -1.60, -2.95)[a], array<f32, 3>(1.15, -1.15, -1.15)[a], vanf);
+                let ax = mix(array<f32, 3>(2.30, -1.60, -2.95)[a], array<f32, 3>(1.15, -1.15, -1.15)[a] * mix(1.0, 1.262, car), vanf);
                 let d = vec2f(in.lp.x - ax, in.lp.y - wy);
                 let dist = length(d);
                 arch = max(arch, 1.0 - smoothstep(wr + 0.06, wr + 0.36, dist));

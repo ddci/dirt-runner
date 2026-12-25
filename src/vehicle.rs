@@ -36,9 +36,56 @@ pub struct Spec {
     pub exhaust: Vec3,
     /// reach of the chase camera relative to the truck's
     pub size: f32,
+    pub ch: Chassis,
 }
 
-pub static SPECS: [Spec; 2] = [
+/// Running gear and drive that differ between the old utility vehicles and a modern car.
+pub struct Chassis {
+    /// suspension travel down and up from rest, and how far the springs are pressed in at rest (m)
+    pub droop: f32,
+    pub bump: f32,
+    pub defl: f32,
+    pub damping: f32,
+    /// anti-roll bars: force per metre of difference between left and right, front and rear (N/m)
+    pub arb: [f32; 2],
+    /// lateral acceleration the steering is limited to (m/s2), full lock and rate at the wheels (rad, rad/s)
+    pub lat_acc: f32,
+    pub lock: f32,
+    pub steer_rate: f32,
+    /// tyre grip relative to the truck's lugged tyres: on hard ground, on loose ground and mud
+    pub grip: [f32; 2],
+    /// air drag: half rho Cd A
+    pub air: f32,
+    /// how far the axle housings hang below the hubs
+    pub housing: f32,
+    pub intake: Vec3,
+    /// the radiator is hit when a blow lands ahead of this
+    pub nose: f32,
+    pub bumper_cam: Vec3,
+    pub cam_h: f32,
+    /// a battery-electric rear drive with a generator instead of engine, clutch and gearbox
+    pub electric: bool,
+}
+const HEAVY: Chassis = Chassis {
+    droop: DROOP,
+    bump: BUMP,
+    defl: 0.125,
+    damping: 0.6,
+    arb: [0.0; 2],
+    lat_acc: 3.5,
+    lock: 0.58,
+    steer_rate: 0.8,
+    grip: [1.0, 1.0],
+    air: 4.0,
+    housing: 0.24,
+    intake: Vec3::new(2.5, 1.5, 0.0),
+    nose: 2.3,
+    bumper_cam: Vec3::new(3.75, 1.0, 0.0),
+    cam_h: 1.75,
+    electric: false,
+};
+
+pub static SPECS: [Spec; 3] = [
     Spec {
         name: "6X6 TRUCK",
         axles: [2.30, -1.60, -2.95],
@@ -60,6 +107,7 @@ pub static SPECS: [Spec; 2] = [
         hook: Vec3::new(3.52, 0.4, 0.0),
         exhaust: Vec3::new(-0.44, 2.72, 0.98),
         size: 1.0,
+        ch: HEAVY,
     },
     Spec {
         name: "4X4 VAN",
@@ -82,8 +130,64 @@ pub static SPECS: [Spec; 2] = [
         hook: Vec3::new(2.26, 0.02, 0.0),
         exhaust: Vec3::new(-2.2, -0.1, 0.6),
         size: 0.66,
+        ch: HEAVY,
+    },
+    // Mazda EZ-60 with range extender. Published: mass 2048 kg, wheelbase 2902 mm, track 1643/1652 mm,
+    // 190 kW and 290 N m at the rear axle, 255/40 R21, 185 km/h, front/rear weight 50:50.
+    // Estimated: centre of mass height, moments of inertia, springs, dampers, anti-roll bars, grip, air drag.
+    Spec {
+        name: "MAZDA EZ-60",
+        axles: [1.451, -1.451, -1.451],
+        track: 0.824,
+        wheel_r: 0.3625,
+        wheel_w: 0.255,
+        mass: 2048.0,
+        com: Vec3::new(0.0, 0.21, 0.0),
+        inertia: Vec3::new(720.0, 3500.0, 3250.0),
+        wheel_i: 2.0,
+        t_max: 290.0,
+        final_drive: EV_RATIO,
+        body_pts: &EZ_PTS,
+        n_low: 12,
+        sph: &EZ_SPH,
+        outline: [-2.42, 2.41, 0.95],
+        eye: Vec3::new(0.02, 0.87, -0.385),
+        lamps: [Vec3::new(2.1, 0.31, -0.74), Vec3::new(2.1, 0.31, 0.74)],
+        hook: Vec3::new(2.42, -0.02, 0.0),
+        exhaust: Vec3::new(-2.38, -0.14, 0.5),
+        size: 0.6,
+        ch: Chassis {
+            droop: 0.115,
+            bump: 0.085,
+            defl: 0.115,
+            damping: 0.75,
+            arb: [18400.0, 9200.0],
+            lat_acc: 8.5,
+            lock: 0.60,
+            steer_rate: 1.1,
+            grip: [1.15, 0.8],
+            air: 0.42,
+            housing: 0.17,
+            intake: Vec3::new(2.0, 0.55, 0.0),
+            nose: 1.6,
+            bumper_cam: Vec3::new(2.5, 0.35, 0.0),
+            cam_h: 1.0,
+            electric: true,
+        },
     },
 ];
+// ---- the electric drive (190 kW, 290 N m and 185 km/h, the 31.7 kWh battery and the 72 kW generator are
+// published; the gear ratio is an estimate, set so that 0-100 km/h agrees with the published 7.9 s of the
+// battery-only version)
+const EV_RATIO: f32 = 10.5;
+const EV_POWER: f32 = 190.0e3;
+const EV_VMAX: f32 = 185.0 / 3.6;
+const EV_BATTERY: f32 = 31.7 * 3.6e6;
+const GEN_POWER: f32 = 72.0e3;
+const EV_EFF: f32 = 0.9;
+/// the most the motor takes back into the battery when slowing down (estimate)
+const EV_REGEN: f32 = 90.0e3;
+
 static CURRENT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 /// The vehicle being driven.
 #[inline]
@@ -94,7 +198,9 @@ pub fn current() -> usize {
     CURRENT.load(std::sync::atomic::Ordering::Relaxed)
 }
 pub fn select(i: usize) {
-    CURRENT.store(i % SPECS.len(), std::sync::atomic::Ordering::Relaxed);
+    // (the car is only offered when its model file is there)
+    let n = if crate::ez60::available() { SPECS.len() } else { 2 };
+    CURRENT.store(i % n, std::sync::atomic::Ordering::Relaxed);
 }
 const VAN_PTS: [(f32, f32, f32); 22] = [
     (1.9, -0.12, 0.5), (1.9, -0.12, -0.5), (0.4, -0.14, 0.5), (0.4, -0.14, -0.5), (-0.5, -0.14, 0.5), (-0.5, -0.14, -0.5), (-1.9, -0.12, 0.5), (-1.9, -0.12, -0.5),
@@ -107,12 +213,22 @@ const VAN_SPH: [(f32, f32, f32, f32); 8] = [
     (1.85, 0.25, 0.62, 0.34), (1.85, 0.25, -0.62, 0.34), (1.7, 1.0, 0.0, 0.5), (0.0, 0.7, 0.6, 0.38), (0.0, 0.7, -0.6, 0.38),
     (-1.85, 0.3, 0.62, 0.34), (-1.85, 0.3, -0.62, 0.34), (-1.8, 1.0, 0.0, 0.5),
 ];
+const EZ_PTS: [(f32, f32, f32); 26] = [
+    (1.0, -0.195, 0.45), (1.0, -0.195, -0.45), (0.0, -0.198, 0.5), (0.0, -0.198, -0.5), (-0.95, -0.195, 0.45), (-0.95, -0.195, -0.45),
+    (0.2, -0.17, 0.86), (0.2, -0.17, -0.86), (-0.6, -0.17, 0.86), (-0.6, -0.17, -0.86), (1.9, -0.15, 0.0), (-1.8, -0.16, 0.0),
+    (2.25, -0.1, 0.6), (2.25, -0.1, -0.6), (2.41, 0.05, 0.0), (-2.35, 0.02, 0.6), (-2.35, 0.02, -0.6),
+    (0.1, 1.23, 0.5), (0.1, 1.23, -0.5), (-1.3, 1.22, 0.5), (-1.3, 1.22, -0.5), (0.9, 0.75, 0.75), (0.9, 0.75, -0.75), (-2.1, 0.85, 0.0),
+    (0.0, 0.4, 0.95), (0.0, 0.4, -0.95),
+];
+const EZ_SPH: [(f32, f32, f32, f32); 11] = [
+    (2.05, 0.2, 0.55, 0.3), (2.05, 0.2, -0.55, 0.3), (2.08, 0.25, 0.0, 0.33), (1.4, 0.35, 0.62, 0.32), (1.4, 0.35, -0.62, 0.32),
+    (0.0, 0.45, 0.6, 0.35), (0.0, 0.45, -0.6, 0.35), (-1.4, 0.45, 0.6, 0.34), (-1.4, 0.45, -0.6, 0.34), (-2.05, 0.35, 0.5, 0.33), (-2.05, 0.35, -0.5, 0.33),
+];
 const G: f32 = 9.81;
 const SUB_DT: f32 = 1.0 / 480.0;
 
 const DROOP: f32 = 0.19;
 const BUMP: f32 = 0.15;
-const X_MAX: f32 = DROOP + BUMP;
 const ENGINE_I: f32 = 1.5;
 const IDLE: f32 = 550.0;
 const REDLINE: f32 = 2300.0;
@@ -240,8 +356,28 @@ pub struct Vehicle {
     sph_contact: [bool; 16],
     tree_contact: Vec<u32>,
     pt_contact: [bool; 32],
+    // ---- the electric car
+    /// motor torque (N m), power drawn from (+) or fed to (-) the battery side (W)
+    pub motor_t: f32,
+    pub motor_w: f32,
+    pub power: f32,
+    /// battery charge 0..1
+    pub soc: f32,
+    /// generator output (W) and speed (rpm); it runs on for a moment before it stops
+    pub gen_w: f32,
+    pub gen_rpm: f32,
+    gen_hold: f32,
+    /// keep the generator off until the battery is low
+    pub ev_first: bool,
+    pub esp: bool,
+    /// the stability or traction control is working right now (for the lamp in the dash)
+    pub esp_act: f32,
 }
 
+/// The wheelbase the steering limit is worked out with (the van has always used the truck's).
+fn steer_base() -> f32 {
+    if sp().ch.electric { sp().axles[0] - sp().axles[1] } else { 2.3 + 2.275 }
+}
 fn rpm(w: f32) -> f32 {
     w * 60.0 / std::f32::consts::TAU
 }
@@ -288,15 +424,15 @@ impl Vehicle {
             let axle = i / 2;
             let front = axle == 0;
             let load = sp().mass * G * if front { front_share * 0.5 } else { (1.0 - front_share) * 0.25 };
-            let defl = 0.125;
+            let defl = sp().ch.defl;
             let k = load / defl;
             wheels[i] = Wheel {
                 ax: sp().axles[axle],
                 az: if i % 2 == 0 { -sp().track } else { sp().track },
                 spring_k: k,
-                damper_c: 0.6 * (k * load / G).sqrt(),
-                x0: DROOP - defl,
-                comp: DROOP,
+                damper_c: sp().ch.damping * (k * load / G).sqrt(),
+                x0: sp().ch.droop - defl,
+                comp: sp().ch.droop,
                 clog: 0.0,
                 fling: 0.0,
                 normal: Vec3::Y,
@@ -350,10 +486,23 @@ impl Vehicle {
             sph_contact: [false; 16],
             tree_contact: Vec::new(),
             pt_contact: [false; 32],
+            motor_t: 0.0,
+            motor_w: 0.0,
+            power: 0.0,
+            soc: 0.7,
+            gen_w: 0.0,
+            gen_rpm: 0.0,
+            gen_hold: 0.0,
+            ev_first: false,
+            esp: true,
+            esp_act: 0.0,
         }
     }
 
     pub fn rpm(&self) -> f32 {
+        if sp().ch.electric {
+            return self.gen_rpm;
+        }
         rpm(self.engine_w)
     }
     pub fn forward(&self) -> Vec3 {
@@ -385,6 +534,9 @@ impl Vehicle {
         self.chassis_point(sp().exhaust)
     }
     pub fn gear_label(&self) -> String {
+        if sp().ch.electric {
+            return if self.reversing { "R" } else { "D" }.into();
+        }
         let g = match self.gear {
             -1 => "R".to_string(),
             0 => "N".to_string(),
@@ -450,7 +602,7 @@ impl Vehicle {
     pub fn apply_impact(&mut self, imp: &Impact) {
         let s = imp.severity;
         self.body_damage = (self.body_damage + s * 0.02).min(1.0);
-        if imp.point.x > 2.3 && imp.point.y < 1.6 && s > 3.0 {
+        if imp.point.x > sp().ch.nose && imp.point.y < 1.6 && s > 3.0 {
             // radiator and engine live behind the grille
             self.radiator_leak = (self.radiator_leak + (s - 3.0) * 0.09).min(1.0);
             self.engine_health = (self.engine_health - (s - 3.0) * 0.045).max(0.12);
@@ -496,9 +648,9 @@ impl Vehicle {
         self.brake_out = brk;
         // steering: speed sensitive, rate limited (heavy truck: slow rack)
         // the faster the truck goes the less lock is applied: lateral acceleration stays below ~0.36 g
-        let max_steer = ((2.3 + 2.275) * 3.5 / (fwd_speed * fwd_speed).max(1.0)).atan().min(0.58);
+        let max_steer = (steer_base() * sp().ch.lat_acc / (fwd_speed * fwd_speed).max(1.0)).atan().min(sp().ch.lock);
         let target = -input.steer * max_steer;
-        let rate = if input.steer.abs() > 0.01 { 0.8 } else { 1.3 };
+        let rate = if input.steer.abs() > 0.01 { sp().ch.steer_rate } else { sp().ch.steer_rate * 1.6 };
         let d = (target - self.steer_angle).clamp(-rate * dt, rate * dt);
         self.steer_angle += d;
 
@@ -594,7 +746,7 @@ impl Vehicle {
             self.wade_wet = (self.wade_wet - dt / 55.0).max(0.0);
         }
         // ---- wading too deep: water gets into the intake and the engine suffers
-        let intake = self.chassis_point(Vec3::new(2.5, 1.5, 0.0));
+        let intake = self.chassis_point(sp().ch.intake);
         if terrain.water(intake.x, intake.z).map_or(false, |wl| wl > intake.y) {
             self.flood += dt;
             if self.flood > 0.8 {
@@ -636,6 +788,8 @@ impl Vehicle {
         let tan_d = self.steer_angle.tan();
         let mut long_force = [0.0f32; NW];
         let mut rr_torque = [0.0f32; NW];
+        let (droop, x_max) = (sp().ch.droop, sp().ch.droop + sp().ch.bump);
+        let comps = self.wheels.map(|w| w.comp);
         for i in 0..NW {
             let mut w = self.wheels[i];
             // steer: positive yaw turns left; the left wheel is the inner one in a left turn
@@ -648,7 +802,7 @@ impl Vehicle {
             let (ss, cs) = w.steer.sin_cos();
             let wf = fwd * cs - right * ss; // rolling direction
             let wa = right * cs + fwd * ss; // axle direction (to the right)
-            let attach = pos + rot_m * (Vec3::new(w.ax, -DROOP, w.az) - sp().com);
+            let attach = pos + rot_m * (Vec3::new(w.ax, -droop, w.az) - sp().com);
             // --- find suspension compression from a fan of contact samples
             const ANG: [f32; 9] = [-1.05, -0.7, -0.38, -0.14, 0.0, 0.14, 0.38, 0.7, 1.05];
             const LAT: [f32; 3] = [-0.14, 0.0, 0.14];
@@ -672,7 +826,7 @@ impl Vehicle {
                         }
                     }
                 }
-                x = best.clamp(0.0, X_MAX);
+                x = best.clamp(0.0, x_max);
             }
             let prev = w.comp;
             let grounded = best > 0.0;
@@ -722,9 +876,11 @@ impl Vehicle {
                 // --- suspension force
                 let xdot = ((x - prev) / dt).clamp(-6.0, 6.0);
                 let mut fs = w.spring_k * (x - w.x0).max(0.0) + w.damper_c * xdot * if xdot < 0.0 { 1.3 } else { 0.8 };
-                let over = (x - (X_MAX - 0.04)).max(0.0);
+                // the anti-roll bar leans on the more compressed side (the rear one is shared by two pairs)
+                fs += sp().ch.arb[(i > 1) as usize] * if i > 1 { 0.5 } else { 1.0 } * (x - comps[i ^ 1]);
+                let over = (x - (x_max - 0.04)).max(0.0);
                 fs += over * over * 1.4e7;
-                let hard_pen = (best - X_MAX).max(0.0) * uy;
+                let hard_pen = (best - x_max).max(0.0) * uy;
                 fs += hard_pen * 1.6e6 + if hard_pen > 0.0 { -self.point_vel(cp).dot(n).min(0.0) * 7.0e4 } else { 0.0 };
                 let fs = fs.max(0.0);
                 let nload = (fs / n.dot(up).max(0.45)).min(sp().mass * G * 3.0);
@@ -747,6 +903,7 @@ impl Vehicle {
                 mu *= 1.0 - 0.12 * smoothstep(0.6, 4.0, slip_speed) * (1.0 - soft);
                 mu *= 1.0 + 0.22 * soft * saturate(slip_speed / 3.0);
                 mu *= 1.0 - 0.18 * w.wet * (1.0 - surf.mud);
+                mu *= lerp(sp().ch.grip[0], sp().ch.grip[1], if surf.rigid { 0.0 } else { saturate(surf.mud + surf.grass * 0.7 + surf.forest * 0.6 + surf.dirt * 0.45) });
                 // lugs packed with mud cannot bite
                 if !self.no_clog {
                     mu *= 1.0 - w.clog * (0.16 * soft + 0.05);
@@ -819,7 +976,7 @@ impl Vehicle {
         for a in 0..3 {
             let (wl, wr) = (self.wheels[a * 2], self.wheels[a * 2 + 1]);
             let c = (wl.hub + wr.hub) * 0.5 + right * 0.12;
-            self.contact_point(c - up * 0.24, 6.0e5, &mut force, &mut torque, &mut belly, terrain, true);
+            self.contact_point(c - up * sp().ch.housing, 6.0e5, &mut force, &mut torque, &mut belly, terrain, true);
             self.contact_point(wl.hub + right * 0.45 - up * 0.08, 4.5e5, &mut force, &mut torque, &mut belly, terrain, true);
             self.contact_point(wr.hub - right * 0.45 - up * 0.08, 4.5e5, &mut force, &mut torque, &mut belly, terrain, true);
         }
@@ -1002,7 +1159,7 @@ impl Vehicle {
         self.impacts.extend(new_impacts);
 
         // ------------------------------------------------------------ aero drag, winch
-        force += -self.vel * self.vel.length() * 4.0;
+        force += -self.vel * self.vel.length() * sp().ch.air;
         if let Some(anchor) = self.winch {
             let hook = self.chassis_point(sp().hook);
             let d = anchor - hook;
@@ -1018,6 +1175,36 @@ impl Vehicle {
             }
         }
 
+        if sp().ch.electric {
+            self.electric_drive(dt, input, &long_force, &rr_torque);
+        } else {
+            self.geared_drive(dt, input, fwd, &long_force, &rr_torque);
+        }
+
+        // ------------------------------------------------------------ integrate rigid body
+        self.vel += force / sp().mass * dt;
+        let inv_rot = rot_m.transpose();
+        let wb = inv_rot * self.ang;
+        let tb = inv_rot * torque;
+        let iw = sp().inertia * wb;
+        let wb_new = wb + (tb - wb.cross(iw)) / sp().inertia * dt;
+        self.ang = rot_m * wb_new;
+        self.ang *= 1.0 - 0.04 * dt;
+        self.pos += self.vel * dt;
+        let dq = Quat::from_scaled_axis(self.ang * dt);
+        self.rot = (dq * self.rot).normalize();
+        if !self.pos.is_finite() || !self.vel.is_finite() || !self.ang.is_finite() || self.vel.length() > 90.0 {
+            self.vel = Vec3::ZERO;
+            self.ang = Vec3::ZERO;
+            if !self.pos.is_finite() {
+                self.pos = terrain.world.spawn;
+                self.rot = Quat::IDENTITY;
+            }
+        }
+    }
+
+    /// Engine, clutch, gearbox and transfer case of the truck and the van, and their brakes.
+    fn geared_drive(&mut self, dt: f32, input: &Controls, fwd: Vec3, long_force: &[f32; NW], rr_torque: &[f32; NW]) {
         // ------------------------------------------------------------ drivetrain
         let thr = self.throttle_out;
         let ratio = self.total_ratio();
@@ -1130,27 +1317,107 @@ impl Vehicle {
                 self.gear = max_gear;
             }
         }
+    }
 
-        // ------------------------------------------------------------ integrate rigid body
-        self.vel += force / sp().mass * dt;
-        let inv_rot = rot_m.transpose();
-        let wb = inv_rot * self.ang;
-        let tb = inv_rot * torque;
-        let iw = sp().inertia * wb;
-        let wb_new = wb + (tb - wb.cross(iw)) / sp().inertia * dt;
-        self.ang = rot_m * wb_new;
-        self.ang *= 1.0 - 0.04 * dt;
-        self.pos += self.vel * dt;
-        let dq = Quat::from_scaled_axis(self.ang * dt);
-        self.rot = (dq * self.rot).normalize();
-        if !self.pos.is_finite() || !self.vel.is_finite() || !self.ang.is_finite() || self.vel.length() > 90.0 {
-            self.vel = Vec3::ZERO;
-            self.ang = Vec3::ZERO;
-            if !self.pos.is_finite() {
-                self.pos = terrain.world.spawn;
-                self.rot = Quat::IDENTITY;
+    /// One motor on the rear axle through a fixed gear and an open differential, fed by the battery and by a
+    /// generator that has no connection to the wheels. Traction control, stability control and ABS as in any new car.
+    fn electric_drive(&mut self, dt: f32, input: &Controls, long_force: &[f32; NW], rr_torque: &[f32; NW]) {
+        let r = sp().wheel_r;
+        let v = self.vel.dot(self.forward());
+        let thr = self.throttle_out;
+        // ---- what the driver asks of the motor
+        let avg_w = (self.wheels[2].omega + self.wheels[3].omega + self.wheels[4].omega + self.wheels[5].omega) * 0.25;
+        let wm = avg_w * EV_RATIO;
+        self.motor_w = wm.abs();
+        let dir = if self.reversing { -1.0 } else { 1.0 };
+        let vmax = if self.reversing { 30.0 / 3.6 } else { EV_VMAX };
+        let supply = if self.soc > 0.03 { EV_POWER } else { (self.gen_w * EV_EFF).max(8.0e3) };
+        let peak = sp().t_max.min(supply / wm.abs().max(1.0)) * lerp(0.35, 1.0, self.engine_health);
+        let mut want = thr * peak * saturate((vmax - v * dir) / 0.8) * dir;
+        // off the pedal, and first of all when braking, the motor slows the car and charges the battery
+        let take = sp().t_max.min(EV_REGEN / wm.abs().max(1.0)) * saturate((v.abs() - 0.8) / 2.0) * saturate((0.98 - self.soc) * 20.0);
+        let recover = if thr < 0.02 { (0.22 + self.brake_out * 1.2).min(1.0) * take } else { 0.0 };
+        want -= recover * wm.signum();
+        // ---- traction control: the motor eases off as soon as a rear wheel runs ahead of the road (or behind it)
+        self.esp_act = (self.esp_act - dt * 3.0).max(0.0);
+        let slip = self.wheels[2..6].iter().filter(|w| w.grounded).fold(0.0f32, |m, w| m.max(w.slip * want.signum()));
+        let allowed = if self.esp { 0.35 + 0.07 * v.abs() } else if recover > 0.0 { 0.5 + 0.1 * v.abs() } else { 1.0e9 };
+        if slip > allowed {
+            want *= (1.0 - (slip - allowed) / (0.4 + 0.06 * v.abs())).max(0.0);
+            self.esp_act = 1.0;
+        }
+        self.motor_t += (want - self.motor_t).clamp(-4500.0 * dt, 2200.0 * dt * if want.abs() < self.motor_t.abs() { 2.0 } else { 1.0 });
+        // ---- stability control: brakes one wheel when the car turns more, or less, than the steering asks for
+        let mut esp_brake = [0.0f32; NW];
+        if self.esp && v > 5.0 {
+            let l = sp().axles[0] - sp().axles[1];
+            let lim = 9.0 / v;
+            let ask = (v * self.steer_angle.tan() / (l * (1.0 + (v / 32.0).powi(2)))).clamp(-lim, lim);
+            let yaw = self.ang.dot(self.up());
+            let err = yaw - ask;
+            let over = err * yaw.signum();
+            // (positive yaw turns left: the right-hand wheels are the outer ones)
+            let left_turn = yaw > 0.0;
+            if over > 0.10 {
+                let k = saturate((over - 0.10) / 0.25);
+                esp_brake[if left_turn { 1 } else { 0 }] = 2300.0 * k;
+                self.motor_t *= 1.0 - 0.02 * k;
+                self.esp_act = 1.0;
+            } else if over < -0.16 && self.steer_angle.abs() > 0.02 {
+                let k = saturate((-over - 0.16) / 0.3);
+                let inner = if ask > 0.0 { 2 } else { 3 };
+                esp_brake[inner] = 450.0 * k;
+                esp_brake[inner + 2] = 450.0 * k;
+                self.motor_t *= 1.0 - 0.01 * k;
+                self.esp_act = 1.0;
             }
         }
+        // ---- wheels: an open differential gives every side the same torque; the rotor turns with the rear wheels
+        let rear_i = sp().wheel_i * 0.6 + 0.05 * EV_RATIO * EV_RATIO * 0.25;
+        let t_wheel = self.motor_t * EV_RATIO * 0.25;
+        let hold = thr < 0.03 && v.abs() < 0.35;
+        for i in 0..NW {
+            let front = i < 2;
+            let inertia = if front { sp().wheel_i } else { rear_i };
+            let w = &mut self.wheels[i];
+            w.omega += (-long_force[i] * r + if front { 0.0 } else { t_wheel }) / inertia * dt;
+            // friction brakes do what the motor does not; ABS lets go of a wheel that is about to lock
+            let mut b = self.brake_out * if front { 2700.0 } else { 600.0 } + if hold { 300.0 } else { 0.0 };
+            b += esp_brake[i];
+            if v.abs() > 1.5 && w.grounded && -w.slip * v.signum() > 0.25 + 0.09 * v.abs() {
+                b *= 0.12;
+            }
+            if input.handbrake && !front {
+                b += 1300.0;
+            }
+            let t_res = rr_torque[i] * 0.75 + b + 2.0 + w.omega.abs() * 0.03;
+            let dw = t_res / inertia * dt;
+            w.omega = if w.omega.abs() <= dw { 0.0 } else { w.omega - dw * w.omega.signum() };
+        }
+        // the third pair of wheels is the second one again: they turn as one
+        for i in 2..4 {
+            let m = (self.wheels[i].omega + self.wheels[i + 2].omega) * 0.5;
+            self.wheels[i].omega = m;
+            self.wheels[i + 2].omega = m;
+        }
+        for w in &mut self.wheels {
+            w.angle = (w.angle + w.omega * dt).rem_euclid(std::f32::consts::TAU * 64.0);
+        }
+        // ---- energy: battery and generator
+        let mech = self.motor_t * wm;
+        let elec = if mech > 0.0 { mech / EV_EFF } else { mech * EV_EFF } + 600.0;
+        self.power = lerp(self.power, elec, dt * 8.0);
+        self.gen_hold = (self.gen_hold - dt).max(0.0);
+        let low = self.soc < 0.2;
+        if self.soc < 0.96 && (low || (!self.ev_first && self.power > 45.0e3)) {
+            self.gen_hold = 4.0;
+        }
+        let gen_want = if self.gen_hold <= 0.0 { 0.0 } else { (if low { 40.0e3f32 } else { 18.0e3 }).max(self.power * 0.7).min(GEN_POWER) };
+        self.gen_w += (gen_want - self.gen_w).clamp(-60.0e3 * dt, 45.0e3 * dt);
+        let rpm_want = if self.gen_hold <= 0.0 { 0.0 } else { lerp(1300.0, 5600.0, self.gen_w / GEN_POWER) };
+        self.gen_rpm += (rpm_want - self.gen_rpm).clamp(-2500.0 * dt, 3000.0 * dt);
+        self.soc = (self.soc + (self.gen_w - elec) / EV_BATTERY * dt).clamp(0.0, 1.0);
+        self.engine_load = lerp(self.engine_load, self.gen_w / GEN_POWER, 0.01);
     }
 
     /// Ground contact of one chassis point. Returns the contact normal and normal velocity when touching.
@@ -1212,6 +1479,22 @@ impl Vehicle {
             inst.extra[3] = kind;
             out.push(Dyn { model, inst, center, radius: 5.5 });
         };
+        if current() == 2 {
+            if let Some(e) = &m.ez60 {
+                push_k(e.body, cm, tint, 1.0);
+                // (-1: the inside of a closed car, where neither rain nor mud gets)
+                push_k(e.interior, cm, [1.0, 1.0, 1.0, 0.0], -1.0);
+                let k = sp().wheel_r / SPECS[0].wheel_r;
+                for (i, w) in self.wheels.iter().enumerate().take(4) {
+                    let hub = cm * Mat4::from_translation(Vec3::new(w.ax, -sp().ch.droop + w.comp, w.az)) * Mat4::from_rotation_y(w.steer);
+                    push_k(e.wheel[i % 2], hub * Mat4::from_rotation_z(-w.angle) * Mat4::from_scale(Vec3::splat(k)), [1.0, 1.0, 1.0, saturate(self.dirt * 0.9 - 0.02 + w.clog * 0.85)], 2.0);
+                    push_k(e.caliper[i], hub, clean, 0.0);
+                }
+                let turn = Mat4::from_quat(Quat::from_axis_angle(e.steer_axis, self.steer_angle * 13.0));
+                push_k(e.steer, cm * Mat4::from_translation(e.steer_hub) * turn, clean, -1.0);
+            }
+            return;
+        }
         if current() == 1 {
             // the van: its body, four wheels (the truck's, at the van's size), the steering wheel
             push_k(m.van_body, cm, tint, 1.0);

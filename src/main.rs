@@ -5,6 +5,7 @@ mod camera;
 mod car_mesh;
 mod debris;
 mod env;
+mod ez60;
 mod game;
 mod glow;
 mod hud;
@@ -133,7 +134,7 @@ fn parse_args() -> Args {
             }
             "--quality" => a.quality = next,
             "--rt" => a.rt = next,
-            "--vehicle" => a.vehicle = if next == "van" { 1 } else { 0 },
+            "--vehicle" => a.vehicle = match next.as_str() { "van" => 1, "mazda" | "ez60" => 2, _ => 0 },
             "--debug-view" => a.debug_view = next.parse().unwrap_or(0),
             "--hour" => a.hour = next.parse().unwrap_or(7.6),
             "--script" => a.script = Some(next),
@@ -189,7 +190,7 @@ fn parse_args() -> Args {
                     "--lights" => a.lights = true,
                     "--nohud" => a.no_hud = true,
                     "--help" | "-h" => {
-                        println!("DIRT RUNNER\n  --windowed            run in a window instead of borderless fullscreen\n  --size WxH            window size\n  --quality low|medium|high|ultra   (default: high on discrete GPUs, medium otherwise)\n  --vehicle truck|van   which one to start in (V swaps in the game)\n  --rt auto|off|mirrors|low|high  hardware ray tracing: reflections; low/high add sun shadows and bounce light (K in game)\n  --rt-reflections      experimental: mirror rays in the surface shaders (slow on Apple GPUs)\n  --debug-view 1..9     show one ingredient of the shading (F2 in game)\n  --gpu-prof            with --bench: GPU time of each stage of the frame\n  --scale 0.5..1.0      internal render resolution (also in the pause menu)\n  --hour H              time of day (0-24)\n  --novsync             uncapped frame rate\n  --mute                no audio\n  --shot file.png       render one frame off-screen and exit (with --script for scripted drives)");
+                        println!("DIRT RUNNER\n  --windowed            run in a window instead of borderless fullscreen\n  --size WxH            window size\n  --quality low|medium|high|ultra   (default: high on discrete GPUs, medium otherwise)\n  --vehicle truck|van|mazda   which one to start in (V swaps in the game)\n  --rt auto|off|mirrors|low|high  hardware ray tracing: reflections; low/high add sun shadows and bounce light (K in game)\n  --rt-reflections      experimental: mirror rays in the surface shaders (slow on Apple GPUs)\n  --debug-view 1..9     show one ingredient of the shading (F2 in game)\n  --gpu-prof            with --bench: GPU time of each stage of the frame\n  --scale 0.5..1.0      internal render resolution (also in the pause menu)\n  --hour H              time of day (0-24)\n  --novsync             uncapped frame rate\n  --mute                no audio\n  --shot file.png       render one frame off-screen and exit (with --script for scripted drives)");
                         std::process::exit(0);
                     }
                     _ => {}
@@ -253,6 +254,8 @@ pub async fn create_device(instance: &wgpu::Instance, surface: Option<&wgpu::Sur
     }
     let mut limits = wgpu::Limits::default();
     limits.max_texture_dimension_2d = 8192;
+    // the post pass and the traced passes bind a few more textures than the default sixteen per stage
+    limits.max_sampled_textures_per_shader_stage = adapter.limits().max_sampled_textures_per_shader_stage.clamp(16, 24);
     // optional extras: GPU timing, and hardware ray tracing through (still experimental) ray queries
     let mut want = want | (adapter.features() & wgpu::Features::TIMESTAMP_QUERY);
     let rt = want_rt && adapter.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY);
@@ -262,8 +265,6 @@ pub async fn create_device(instance: &wgpu::Instance, surface: Option<&wgpu::Sur
         limits.max_blas_primitive_count = al.max_blas_primitive_count;
         limits.max_blas_geometry_count = al.max_blas_geometry_count;
         limits.max_tlas_instance_count = al.max_tlas_instance_count;
-        // the traced passes bind a few more textures than the default sixteen per stage
-        limits.max_sampled_textures_per_shader_stage = al.max_sampled_textures_per_shader_stage.min(24);
         limits.max_acceleration_structures_per_shader_stage = al.max_acceleration_structures_per_shader_stage;
         limits.max_buffers_and_acceleration_structures_per_shader_stage = al.max_buffers_and_acceleration_structures_per_shader_stage;
     }
@@ -365,9 +366,11 @@ fn make_quality(args: &Args, budget: Option<f32>, size: (u32, u32)) -> render::Q
 fn apply_test_args(game: &mut Game, args: &Args) {
     if args.vehicle != crate::vehicle::current() {
         // (the same path the V key takes)
-        let mut inp = game::InputState::default();
-        inp.swap_vehicle = true;
-        game.update(1.0 / 240.0, &inp, 1.7);
+        for _ in 0..args.vehicle {
+            let mut inp = game::InputState::default();
+            inp.swap_vehicle = true;
+            game.update(1.0 / 240.0, &inp, 1.7);
+        }
     }
     if let Some(tp) = args.tp {
         let y = game.terrain.solid(tp[0], tp[1]).0 + 1.3;

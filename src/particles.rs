@@ -319,6 +319,8 @@ impl Particles {
         // ---- exhaust
         let load = veh.engine_load;
         let rate = 5.0 + veh.rpm() / 250.0 + load * 30.0;
+        // (an electric car only smokes while its generator runs, and then hardly at all)
+        let rate = if crate::vehicle::sp().ch.electric { if veh.gen_rpm > 600.0 { 1.5 } else { 0.0 } } else { rate };
         self.acc[24] += rate * dt;
         let pipe = veh.exhaust();
         while self.acc[24] >= 1.0 {

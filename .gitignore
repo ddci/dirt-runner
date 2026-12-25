@@ -6,3 +6,5 @@ target/
 dist/mac/
 dist/*.zip
 .claude/
+# the detailed Mazda model is kept outside this repository
+assets/ez60/

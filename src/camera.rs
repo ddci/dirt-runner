@@ -63,7 +63,7 @@ impl CameraCtl {
             CamMode::Chase => {
                 self.yaw -= mouse.0 * sens;
                 self.pitch = (self.pitch - mouse.1 * sens).clamp(-1.25, 0.45);
-                self.dist = (self.dist * (1.0 - scroll * 0.1)).clamp(6.0, 32.0);
+                self.dist = (self.dist * (1.0 - scroll * 0.1)).clamp(if crate::vehicle::sp().ch.electric { 4.0 } else { 6.0 }, 32.0);
                 if !self.init && !self.orbit_locked && !self.intro_view {
                     self.yaw = veh_yaw;
                 }
@@ -81,7 +81,7 @@ impl CameraCtl {
                     self.yaw += d * damp(1.3 * saturate(speed.abs() / 5.0), dt);
                     self.pitch += (-0.2 - self.pitch) * damp(0.5, dt);
                 }
-                let tgt = veh.chassis_point(Vec3::new(-0.3, 1.75, 0.0));
+                let tgt = veh.chassis_point(Vec3::new(-0.3, crate::vehicle::sp().ch.cam_h, 0.0));
                 if !self.init {
                     self.target = tgt;
                     self.init = true;
@@ -140,7 +140,7 @@ impl CameraCtl {
                 }
                 let (local, base_yaw, base_pitch, fov) = match self.mode {
                     CamMode::Cabin => (crate::vehicle::sp().eye, 0.0, -0.06, 74.0),
-                    CamMode::Bumper => (Vec3::new(3.75, 1.0, 0.0), 0.0, -0.03, 72.0),
+                    CamMode::Bumper => (crate::vehicle::sp().ch.bumper_cam, 0.0, -0.03, 72.0),
                     _ => (Vec3::new(4.4, 0.65, -3.1), -2.05, -0.08, 60.0),
                 };
                 let pos = veh.chassis_point(local);

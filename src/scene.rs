@@ -18,6 +18,8 @@ pub struct StaticInst {
 pub struct VehicleModels {
     /// the van: its body, and the steering wheel it shares with the truck
     pub van_body: usize,
+    /// the Mazda, when its model file is there
+    pub ez60: Option<crate::ez60::Ez60Models>,
     pub body: usize,
     pub wheel: usize,
     pub axle_f: usize,
@@ -648,6 +650,7 @@ impl Scene {
         let (van_desc, van_glass) = crate::van_mesh::body();
         let veh = VehicleModels {
             van_body: r.add_model_ex(&van_desc, &van_glass).0,
+            ez60: crate::ez60::load(r),
             body: body_id,
             wheel: r.add_model(&vm::wheel()),
             axle_f: r.add_model(&vm::axle(true)),

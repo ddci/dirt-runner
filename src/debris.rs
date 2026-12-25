@@ -1122,6 +1122,7 @@ impl Debris {
         let vinv = vrot.transpose();
         let to_local = |p: Vec3| -> Vec3 { vinv * (p - veh.pos) + crate::vehicle::sp().com };
         let truck_vel = |p: Vec3| -> Vec3 { veh.vel + veh.ang.cross(p - veh.pos) };
+        let car = crate::vehicle::sp().ch.electric;
         let truck_moving = veh.vel.length() > 0.08 || veh.ang.length() > 0.05;
         let n = self.bodies.len();
         // ---- gather contacts and solve, body by body (static / kinematic surfaces)
@@ -1146,7 +1147,7 @@ impl Debris {
             let mut pts: [Vec3; 8] = [Vec3::ZERO; 8];
             let mut np = 0;
             let local_c = to_local(b.pos);
-            let in_bed = local_c.x > BED_X0 - 0.05 && local_c.x < BED_X1 + 0.05 && local_c.z.abs() < BED_HW + 0.05 && local_c.y > BED_FLOOR - 0.15;
+            let in_bed = !car && local_c.x > BED_X0 - 0.05 && local_c.x < BED_X1 + 0.05 && local_c.z.abs() < BED_HW + 0.05 && local_c.y > BED_FLOOR - 0.15;
             // surface normal the body mostly rests on (for picking the lowest cylinder points)
             let rest_n = if in_bed { vrot.y_axis } else { Vec3::Y };
             match b.shape {
@@ -1220,9 +1221,11 @@ impl Debris {
                 } else if near {
                     // the truck as a solid obstacle: cab + bonnet block and the bed block
                     let heavy = b.inv_mass < 0.002;
-                    let top = if lp.x < -0.3 { BED_WALL } else { 2.36 };
-                    if lp.x > -4.0 && lp.x < 3.5 && lp.z.abs() < 1.29 && lp.y > 0.25 && lp.y < top {
-                        let d = [lp.x + 4.0, 3.5 - lp.x, lp.z + 1.29, 1.29 - lp.z, top - lp.y, lp.y - 0.25];
+                    let [x0, x1, hw] = if car { crate::vehicle::sp().outline } else { [-4.0, 3.5, 1.29] };
+                    let y0 = if car { -0.15 } else { 0.25 };
+                    let top = if car { if lp.x > 0.9 { 0.72 } else { 1.22 } } else if lp.x < -0.3 { BED_WALL } else { 2.36 };
+                    if lp.x > x0 && lp.x < x1 && lp.z.abs() < hw && lp.y > y0 && lp.y < top {
+                        let d = [lp.x - x0, x1 - lp.x, lp.z + hw, hw - lp.z, top - lp.y, lp.y - y0];
                         let mut k = 0;
                         for i in 1..6 {
                             if d[i] < d[k] {
@@ -1269,7 +1272,7 @@ impl Debris {
                             if z.abs() < 1.0 && x.abs() < 3.0 {
                                 continue;
                             }
-                            let p = veh.chassis_point(Vec3::new(x, 0.85, z));
+                            let p = veh.chassis_point(if car { Vec3::new(x * 0.65, 0.35, z * 0.74) } else { Vec3::new(x, 0.85, z) });
                             let l = rt * (p - b.pos);
                             if l.x.abs() < h.x && l.y.abs() < h.y && l.z.abs() < h.z {
                                 // push the machine away through its nearest side face

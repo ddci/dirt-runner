@@ -431,15 +431,24 @@ impl Game {
         self.time += dt;
         self.intro += dt;
         // ---- toggles
-        if inp.toggle_awd {
+        let electric = crate::vehicle::sp().ch.electric;
+        if electric && inp.toggle_awd {
+            self.say("NO FRONT MOTOR: REAR-WHEEL DRIVE ONLY");
+        } else if inp.toggle_awd {
             self.veh.awd = !self.veh.awd;
             self.say(if self.veh.awd { "ALL-WHEEL DRIVE ENGAGED" } else { "REAR-WHEEL DRIVE" });
         }
-        if inp.toggle_diff {
+        if electric && inp.toggle_diff {
+            self.veh.esp = !self.veh.esp;
+            self.say(if self.veh.esp { "ESP ON" } else { "ESP OFF" });
+        } else if inp.toggle_diff {
             self.veh.diff_lock = !self.veh.diff_lock;
             self.say(if self.veh.diff_lock { "DIFFERENTIALS LOCKED" } else { "DIFFERENTIALS OPEN" });
         }
-        if inp.gear_up || inp.gear_down {
+        if electric && (inp.gear_up || inp.gear_down) {
+            self.veh.ev_first = inp.gear_down;
+            self.say(if self.veh.ev_first { "BATTERY FIRST: GENERATOR OFF" } else { "HYBRID: GENERATOR STARTS WHEN NEEDED" });
+        } else if inp.gear_up || inp.gear_down {
             let m = self.veh.mode;
             self.veh.mode = match (m, inp.gear_up) {
                 (DriveMode::Low, true) => DriveMode::Auto,
@@ -671,7 +680,9 @@ impl Game {
             self.cam.dist = 12.0 * crate::vehicle::sp().size.max(0.6);
             self.say(crate::vehicle::sp().name);
         }
-        if inp.hitch {
+        if inp.hitch && electric {
+            self.say("THIS CAR HAS NO TOW BAR");
+        } else if inp.hitch {
             let was = self.trailer.hitched;
             if self.trailer.toggle(&self.veh) {
                 self.say(if was { "TRAILER UNCOUPLED" } else { "TRAILER COUPLED" });
@@ -731,7 +742,9 @@ impl Game {
         // crashes: dent the bodywork, break glass, throw debris
         let imps = self.veh.impacts.clone();
         for imp in &imps {
-            let res = self.scene.damage.deform(imp.point, imp.dir, imp.severity, imp.pole);
+            // (only the truck's body is modelled to crumple; the Mazda takes the mechanical damage)
+            let electric = crate::vehicle::sp().ch.electric;
+            let res = if electric { crate::scene::DamageResult { shattered: Vec::new() } } else { self.scene.damage.deform(imp.point, imp.dir, imp.severity, imp.pole) };
             let wp = self.veh.chassis_point(imp.point);
             let mut glass = false;
             for c in res.shattered {
@@ -828,6 +841,9 @@ impl Game {
             water = water.max(saturate(w.water * 2.0) * (v.speed_fwd.abs() * 0.2 + w.slip.abs() * 0.1).min(1.0));
         }
         self.audio.rpm = v.rpm();
+        self.audio.electric = crate::vehicle::sp().ch.electric;
+        self.audio.motor = v.motor_w * 60.0 / std::f32::consts::TAU;
+        self.audio.effort = (v.motor_t.abs() / crate::vehicle::sp().t_max).min(1.0);
         self.audio.load = v.engine_load;
         self.audio.slip = slip;
         self.audio.mud = mud;
@@ -1114,8 +1130,10 @@ impl Game {
             let sweep = 1.5 * std::f32::consts::PI;
             hud.arc(cx, cy, rad, a0, a0 + sweep, 15.0 * s, [0, 0, 0, 120]);
             hud.arc(cx, cy, rad, a0 + sweep * 0.86, a0 + sweep, 15.0 * s, [150, 30, 20, 140]);
-            let rf = saturate(v.rpm() / 2650.0);
-            let col = if rf > 0.86 { RED } else { [235, 232, 220, 235] };
+            // (the electric car shows power instead of revolutions: green while it charges)
+            let electric = crate::vehicle::sp().ch.electric;
+            let rf = if electric { saturate(v.power.abs() / 212.0e3) } else { saturate(v.rpm() / 2650.0) };
+            let col = if electric && v.power < 0.0 { GREEN } else if rf > 0.86 { RED } else { [235, 232, 220, 235] };
             hud.arc(cx, cy, rad, a0, a0 + sweep * rf, 9.0 * s, col);
             for k in 0..=8 {
                 let a = a0 + sweep * k as f32 / 8.0;
@@ -1126,7 +1144,7 @@ impl Game {
             hud.text_center(cx, cy - 26.0 * s, 46.0 * s, WHITE, &spd);
             hud.text_center(cx, cy + 32.0 * s, 12.0 * s, DIM, "KM/H");
             hud.text_center(cx, cy + 58.0 * s, 20.0 * s, AMBER, &v.gear_label());
-            hud.text_center(cx, cy - 58.0 * s, 10.0 * s, DIM, "RPM X1000");
+            hud.text_center(cx, cy - 58.0 * s, 10.0 * s, DIM, &if electric { format!("{:.0} KW", v.power / 1000.0) } else { "RPM X1000".to_string() });
             // ---------------- drivetrain indicators
             let mut x = 275.0 * s;
             let y = hf - 92.0 * s;
@@ -1137,21 +1155,30 @@ impl Game {
                 hud.text(x + 11.0 * s, y + 8.5 * s, 13.0 * s, if on { [18, 16, 12, 255] } else { DIM }, label);
                 x += pw + 8.0 * s;
             };
-            pill(hud, "4WD", v.awd, GREEN);
-            pill(hud, "DIFF LOCK", v.diff_lock, AMBER);
-            pill(hud, "LOW", v.mode == DriveMode::Low, AMBER);
+            if electric {
+                pill(hud, &format!("BATTERY {:.0}%", v.soc * 100.0), v.soc < 0.2, AMBER);
+                let on = v.gen_rpm > 600.0;
+                pill(hud, &if on { format!("GENERATOR {:.0} KW", v.gen_w / 1000.0) } else { "GENERATOR OFF".to_string() }, on, GREEN);
+                pill(hud, if v.esp { "ESP" } else { "ESP OFF" }, !v.esp || v.esp_act > 0.0, AMBER);
+            } else {
+                pill(hud, "4WD", v.awd, GREEN);
+                pill(hud, "DIFF LOCK", v.diff_lock, AMBER);
+                pill(hud, "LOW", v.mode == DriveMode::Low, AMBER);
+            }
             pill(hud, "LIGHTS", v.headlights, [200, 220, 255, 255]);
             if v.winch.is_some() {
                 pill(hud, "WINCH", true, RED);
             }
-            pill(hud, if self.debris.strapped { "CARGO STRAPPED" } else { "CARGO LOOSE" }, self.debris.strapped, GREEN);
+            if !electric {
+                pill(hud, if self.debris.strapped { "CARGO STRAPPED" } else { "CARGO LOOSE" }, self.debris.strapped, GREEN);
+            }
             let clog = v.wheels.iter().map(|w| w.clog).sum::<f32>() / v.wheels.len() as f32;
             if clog > 0.55 {
                 pill(hud, "TREAD CLOGGED", true, AMBER);
             }
             if self.trailer.hitched {
                 pill(hud, "TRAILER", true, GREEN);
-            } else if self.trailer.gap(v) < 2.2 {
+            } else if !electric && self.trailer.gap(v) < 2.2 {
                 pill(hud, "J: COUPLE TRAILER", true, AMBER);
             }
             if self.rain > 0.1 {
@@ -1164,7 +1191,11 @@ impl Game {
             let (bx, by) = (290.0 * s, hf - 196.0 * s);
             hud.panel(bx - 14.0 * s, by - 44.0 * s, 118.0 * s, 124.0 * s, 6.0 * s, [0, 0, 0, 100]);
             hud.rect(bx + 43.0 * s, by - 26.0 * s, 4.0 * s, 88.0 * s, [200, 200, 190, 90]);
+            let two_axles = crate::vehicle::sp().axles[2] == crate::vehicle::sp().axles[1];
             for (i, wl) in v.wheels.iter().enumerate() {
+                if i > 3 && two_axles {
+                    break;
+                }
                 let front = i < 2;
                 let left = i % 2 == 0;
                 let wx = bx + if left { 0.0 } else { 70.0 * s };
@@ -1183,7 +1214,7 @@ impl Game {
                 }
                 let _ = front;
             }
-            for dy in [-27.0f32, 21.0, 55.0] {
+            for dy in [-27.0f32, 21.0, 55.0].into_iter().take(if two_axles { 2 } else { 3 }) {
                 hud.rect(bx + 20.0 * s, by + dy * s, 50.0 * s, 3.0 * s, if v.diff_lock { AMBER } else { [200, 200, 190, 90] });
             }
             // damage read-out
@@ -1204,7 +1235,9 @@ impl Game {
             // ---------------- hints
             if v.stuck_time > 1.5 {
                 let a = (saturate(v.stuck_time - 1.5) * 255.0) as u8;
-                let msg = if !v.awd {
+                let msg = if electric {
+                    if v.esp { "STUCK?  PRESS F TO SWITCH ESP OFF" } else { "PRESS X TO WINCH TO A TREE  -  R TO RECOVER" }
+                } else if !v.awd {
                     "STUCK?  PRESS G FOR ALL-WHEEL DRIVE"
                 } else if !v.diff_lock {
                     "STILL SPINNING?  PRESS F TO LOCK THE DIFFERENTIALS"
@@ -1239,7 +1272,7 @@ impl Game {
                 hud.text_center(wf * 0.5, hf * 0.2 + 84.0 * s, 13.0 * s, [240, 238, 230, (a as f32 * 0.8) as u8], "A N   O F F - R O A D   D R I V I N G   S I M U L A T O R");
             }
             if self.show_help {
-                let lines = [
+                let mut lines = [
                     ("W / S", "THROTTLE / BRAKE - REVERSE"),
                     ("A / D", "STEER"),
                     ("SPACE", "HANDBRAKE"),
@@ -1255,8 +1288,15 @@ impl Game {
                     ("U", "STRAP / RELEASE CARGO"),
                     ("J", "COUPLE / UNCOUPLE TRAILER"),
                     ("N", "RAIN ON / OFF"),
+                    ("V", "NEXT VEHICLE"),
                     ("H", "HIDE HELP"),
                 ];
+                if electric {
+                    lines[3].1 = "(REAR-WHEEL DRIVE ONLY)";
+                    lines[4].1 = "ESP ON / OFF";
+                    lines[5].1 = "BATTERY FIRST - HYBRID";
+                    lines[13].1 = "(NO TOW BAR)";
+                }
                 let lh = 23.0 * s;
                 let x0 = wf - 380.0 * s;
                 let y0 = hf - 40.0 * s - lh * lines.len() as f32;
@@ -1314,6 +1354,9 @@ impl Game {
             v.body_damage,
             v.engine_health
         );
+        if crate::vehicle::sp().ch.electric {
+            s += &format!(" P={:.0}kW T={:.0}Nm soc={:.3} gen={:.0}kW yaw={:.2} steer={:.3} esp={:.1} |", v.power / 1000.0, v.motor_t, v.soc, v.gen_w / 1000.0, v.ang.y, v.steer_angle, v.esp_act);
+        }
         if std::env::var("DIRT_DBG_CARGO").is_ok() {
             let inv = v.rot.inverse();
             for b in self.debris.bodies.iter().filter(|b| b.cargo).take(8) {

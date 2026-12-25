@@ -4,6 +4,10 @@ use std::sync::{Arc, Mutex};
 #[derive(Clone, Copy, Default, Debug)]
 pub struct AudioParams {
     pub rpm: f32,
+    /// an electric car: the engine is its quiet generator, and the motor (speed in rpm, effort 0..1) whines
+    pub electric: bool,
+    pub motor: f32,
+    pub effort: f32,
     pub load: f32,
     pub slip: f32,
     pub mud: f32,
@@ -85,11 +89,14 @@ struct Synth {
     mud_s: f32,
     water_s: f32,
     speed_s: f32,
+    motor_s: f32,
+    effort_s: f32,
+    motor_ph: f32,
 }
 
 impl Synth {
     fn new(sr: f32) -> Synth {
-        Synth { sr, p: AudioParams { rpm: 650.0, ..Default::default() }, rpm: 650.0, load: 0.0, phase: 0.0, cycle_jit: [1.0; 8], noise: 0x1234567, lp1: 0.0, lp2: 0.0, mud_bp: (0.0, 0.0), mud_env: 0.0, mud_lfo: 0.0, water_hp: 0.0, water_lp: 0.0, wind_lp: 0.0, road_lp: 0.0, gain: 0.0, slip_s: 0.0, mud_s: 0.0, water_s: 0.0, speed_s: 0.0 }
+        Synth { sr, p: AudioParams { rpm: 650.0, ..Default::default() }, rpm: 650.0, load: 0.0, phase: 0.0, cycle_jit: [1.0; 8], noise: 0x1234567, lp1: 0.0, lp2: 0.0, mud_bp: (0.0, 0.0), mud_env: 0.0, mud_lfo: 0.0, water_hp: 0.0, water_lp: 0.0, wind_lp: 0.0, road_lp: 0.0, gain: 0.0, slip_s: 0.0, mud_s: 0.0, water_s: 0.0, speed_s: 0.0, motor_s: 0.0, effort_s: 0.0, motor_ph: 0.0 }
     }
     #[inline]
     fn rnd(&mut self) -> f32 {
@@ -134,6 +141,18 @@ impl Synth {
         self.lp1 += (raw - self.lp1) * a;
         self.lp2 += (self.lp1 - self.lp2) * a;
         let engine = self.lp2 * (0.42 + 0.5 * self.load + self.rpm / 9000.0);
+
+        // ---- a small four-cylinder far away behind insulation, and the gears and magnets of the motor
+        let engine = if self.p.electric {
+            self.motor_s += (self.p.motor - self.motor_s) * k;
+            self.effort_s += (self.p.effort - self.effort_s) * k;
+            let hz = self.motor_s / 60.0;
+            self.motor_ph = (self.motor_ph + hz / self.sr).fract();
+            let whine = (self.motor_ph * tau * 8.0).sin() * 0.6 + (self.motor_ph * tau * 24.0).sin() * 0.16 * crate::util::saturate(1.0 - hz / 160.0);
+            engine * 0.3 * crate::util::saturate(self.p.rpm / 1000.0) + whine * (0.012 + 0.05 * self.effort_s) * crate::util::saturate(hz / 25.0) * (1.0 - 0.4 * self.p.interior)
+        } else {
+            engine
+        };
 
         // ---- mud squelch: band-passed noise with a lumpy envelope
         let n2 = self.rnd();
