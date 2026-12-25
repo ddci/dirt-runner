@@ -910,15 +910,17 @@ fn fs_glass(in: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4f 
     let dirt = in.tint.a;
     let np = in.lp * 5.0;
     let nz = fbm(np.xy + np.zz * 1.3);
-    let film = saturate(0.06 + dirt * (0.3 + 0.9 * smoothstep(1.0 - dirt, 1.1, nz + 0.25)));
+    // (no scratches and a thinner film of dirt on the Mazda, a nearly new car)
+    let wear = select(1.0, 0.0, G.veh_wade.z > 1.5 && in.fade.w > 0.5);
+    let film = mix(0.4, 1.0, wear) * saturate(0.06 + dirt * (0.3 + 0.9 * smoothstep(1.0 - dirt, 1.1, nz + 0.25)));
     let amb = ambient_irradiance(n) * mix(0.5, 1.0, aux.g) + G.sun_color.rgb * sh * saturate(dot(n, G.sun_dir.xyz)) * 0.3;
     col += vec3f(0.22, 0.17, 0.11) * amb * film;
     a += film * 0.8;
     // years of grit: hairline scratches that catch the light, a haze where the wiper or a rag has rubbed
     let sq = in.lp * 1.0;
     let hair = smoothstep(0.03, 0.0, abs(vnoise(vec2f(sq.z * 6.0 + sq.x * 4.0, (sq.y + sq.z * 0.4 + sq.x * 0.3) * 260.0)) - 0.5)) * smoothstep(0.45, 0.75, fbm(sq.zy * 3.0 + sq.xx * 2.0));
-    col += amb * vec3f(0.5, 0.52, 0.52) * hair * 0.35;
-    a += hair * 0.25;
+    col += amb * vec3f(0.5, 0.52, 0.52) * hair * wear * 0.35;
+    a += hair * wear * 0.25;
     if (lens) {
         let tintc = in.color.rgb;
         if (min(tintc.r, min(tintc.g, tintc.b)) < 0.9) {
@@ -930,8 +932,8 @@ fn fs_glass(in: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4f 
         } else {
             // clear glass gone a little cloudy, with sand pits
             let pit = smoothstep(0.8, 0.92, vnoise(in.lp.zy * 420.0 + in.lp.xx * 300.0));
-            col += amb * vec3f(0.3) * (0.05 + pit * 0.5);
-            a += 0.05 + pit * 0.35;
+            col += amb * vec3f(0.3) * (0.05 + pit * wear * 0.5);
+            a += 0.05 + pit * wear * 0.35;
         }
     }
     // cracks
