@@ -175,6 +175,8 @@ fn shade_mesh(in: VOut, front: bool, alpha: f32) -> vec4f {
     let model = in.params.y;
     var tex = textureSample(tex_albedo, samp_repeat, in.uv, layer);
     var nt = textureSample(tex_normal, samp_repeat, in.uv, layer);
+    let uvx = dpdx(in.uv);
+    let uvy = dpdy(in.uv);
     var vcol = in.color;
     if (model == M_STREET) {
         // ---- old asphalt, in metres along (x) and across (y) the street
@@ -391,6 +393,10 @@ fn shade_mesh(in: VOut, front: bool, alpha: f32) -> vec4f {
         }
     } else if (model == M_EMISSIVE) {
         emissive = albedo * 6.0;
+        if (in.params.w == 254u) {
+            // a screen in the Mazda: a picture of its own
+            emissive = textureSampleGrad(screen_tex, samp_repeat, in.uv, uvx, uvy).rgb * 1.32;
+        }
         if (in.params.w == 255u) {
             // a street lamp's bulb: dead glass by day, the brightest thing in the street after dark
             rough = 0.2;

@@ -56,6 +56,7 @@ struct Pass {
 @group(0) @binding(11) var detail_tex: texture_2d<f32>;
 @group(0) @binding(12) var ripple_tex: texture_2d<f32>;
 @group(0) @binding(13) var lamp_tex: texture_2d<f32>;
+@group(0) @binding(14) var screen_tex: texture_2d<f32>;
 
 const WORLD: f32 = 400.0;
 const HALF: f32 = 200.0;

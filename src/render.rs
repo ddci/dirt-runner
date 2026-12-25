@@ -657,7 +657,7 @@ impl Renderer {
         let d2a = wgpu::TextureViewDimension::D2Array;
         let bgl_frame = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("frame"),
-            entries: &[ub(0), ub(1), tex_entry(2, d2a, true), tex_entry(3, d2a, true), samp(4), samp(5), tex_entry(6, d2, true), tex_entry(7, d2, true), tex_entry(8, d2, true), tex_entry(9, d2, true), tex_entry(10, d2, true), tex_entry(11, d2, true), tex_entry(12, d2, true), tex_entry(13, d2, true)],
+            entries: &[ub(0), ub(1), tex_entry(2, d2a, true), tex_entry(3, d2a, true), samp(4), samp(5), tex_entry(6, d2, true), tex_entry(7, d2, true), tex_entry(8, d2, true), tex_entry(9, d2, true), tex_entry(10, d2, true), tex_entry(11, d2, true), tex_entry(12, d2, true), tex_entry(13, d2, true), tex_entry(14, d2, true)],
         });
         let mut light_entries = vec![
             wgpu::BindGroupLayoutEntry { binding: 0, visibility: wgpu::ShaderStages::VERTEX_FRAGMENT, ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: d2a, multisampled: false }, count: None },
@@ -795,6 +795,28 @@ impl Renderer {
         };
         let albedo_view = mk_array("albedo", wgpu::TextureFormat::Rgba8UnormSrgb, &mats.albedo);
         let normal_view = mk_array("normal", wgpu::TextureFormat::Rgba8Unorm, &mats.normal);
+        // the pictures on the screens inside the Mazda
+        let (sw, sh, smips) = crate::ez60::screens();
+        let screen_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("car screens"),
+            size: wgpu::Extent3d { width: sw, height: sh, depth_or_array_layers: 1 },
+            mip_level_count: smips.len() as u32,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        for (l, data) in smips.iter().enumerate() {
+            let (w, h) = ((sw >> l).max(1), (sh >> l).max(1));
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo { texture: &screen_tex, mip_level: l as u32, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                data,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(h) },
+                wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            );
+        }
+        let screen_view = screen_tex.create_view(&Default::default());
         let samp_repeat = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("repeat"),
             address_mode_u: wgpu::AddressMode::Repeat,
@@ -836,6 +858,7 @@ impl Renderer {
                         wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::TextureView(&detail_view) },
                         wgpu::BindGroupEntry { binding: 12, resource: wgpu::BindingResource::TextureView(&ripple_view) },
                         wgpu::BindGroupEntry { binding: 13, resource: wgpu::BindingResource::TextureView(&lamp_view) },
+                        wgpu::BindGroupEntry { binding: 14, resource: wgpu::BindingResource::TextureView(&screen_view) },
                     ],
                 })
             })
